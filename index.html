@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cantos del cenote · prueba 03</title>
+<meta name="claude:search" content="Un espacio 3D navegable en primera persona con dos escaneos fotogramétricos reales de un cenote de Tulum (un techo y una columna) flotando en la oscuridad. El visitante vuela con el teclado y el ratón, ilumina con una linterna o con un haz de sol cenital, y cambia la lectura de los escaneos entre malla completa, fragmentos, puntos y red. Prueba de arte web inmersiva, tipo exploración onírica de cenotes.">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  #ui {
+    position: fixed; left: 18px; bottom: 16px; color: #b9b2a3; max-width: 560px;
+    font: 13px/1.5 Georgia, "Times New Roman", serif; user-select: none;
+  }
+  #ui h1 { font-size: 15px; font-weight: normal; font-style: italic; color: #d8d0bf; margin: 0 0 6px; }
+  .row { margin: 4px 0; }
+  .row span { display: inline-block; width: 64px; opacity: .7; }
+  button {
+    background: rgba(0,0,0,.35); border: 1px solid #5d574c; color: #b9b2a3; font: inherit;
+    padding: 3px 9px; margin: 0 4px 0 0; cursor: pointer; border-radius: 2px;
+  }
+  button.on { border-color: #d8d0bf; color: #fff4dc; }
+  .hint { opacity: .6; margin-top: 6px; }
+  #start {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
+    color: #d8d0bf; font: italic 20px Georgia, serif; background: rgba(0,0,0,.55); cursor: pointer; text-align: center;
+  }
+  #start small { font-size: 13px; font-style: normal; opacity: .7; margin-top: 10px; max-width: 420px; line-height: 1.5; }
+  #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #d8d0bf;
+    font: italic 20px Georgia, serif; background: rgba(0,0,0,.6); pointer-events: none; }
+  #msg { position: fixed; top: 16px; left: 18px; color: #d8d0bf; font: italic 13px Georgia, serif; opacity: .8; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="msg"></div>
+<div id="ui">
+  <h1>Cantos del cenote · prueba 03</h1>
+  <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
+  <div class="row"><span>lectura</span><button data-m="full">malla</button><button data-m="frag" class="on">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
+  <div class="hint">W A S D o flechas para avanzar, Q y E para bajar y subir, arrastra o mueve el ratón para mirar. Clic o espacio para tocar la roca. Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
+</div>
+<div id="start">Entrar al cenote<small>Dos escaneos de diciembre de 2024: Cen1, un techo, y Cen42, una columna. Puedes soltar otros escaneos en cualquier momento para reemplazarlos.</small></div>
+<div id="drop">suelta los escaneos</div>
+<script type="module">
+import * as THREE from 'three';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const msg = t => { document.getElementById('msg').textContent = t; };
+
+/* ---------- renderer, scene, camera ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.035);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
+camera.position.set(0, -19, 5); // start below the ceiling scan, looking up, as from the water
+scene.add(camera);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+/* ---------- light ---------- */
+const ambient = new THREE.AmbientLight(0x404858, 0.04); scene.add(ambient);
+const lamp = new THREE.SpotLight(0xfff3e6, 120, 60, 0.6, 0.6, 1.2);
+camera.add(lamp); lamp.position.set(0.2, -0.2, 0); camera.add(lamp.target); lamp.target.position.set(0, 0, -1);
+const sun = new THREE.SpotLight(0xfff1d6, 0, 80, 0.22, 0.55, 0.6);
+sun.position.set(0, 40, 0); scene.add(sun); scene.add(sun.target);
+const shaftMat = new THREE.MeshBasicMaterial({ color: 0xfff0cc, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 6.5, 46, 40, 1, true), shaftMat);
+scene.add(shaft);
+
+/* ---------- noise ---------- */
+function h3(x, y, z) { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); }
+function vn(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+  const L = (a, b, t) => a + (b - a) * t;
+  return L(L(L(h3(xi, yi, zi), h3(xi + 1, yi, zi), u), L(h3(xi, yi + 1, zi), h3(xi + 1, yi + 1, zi), u), v),
+           L(L(h3(xi, yi, zi + 1), h3(xi + 1, yi, zi + 1), u), L(h3(xi, yi + 1, zi + 1), h3(xi + 1, yi + 1, zi + 1), u), v), w);
+}
+const fbm = (x, y, z) => vn(x, y, z) * .55 + vn(x * 2.1, y * 2.1, z * 2.1) * .28 + vn(x * 4.3, y * 4.3, z * 4.3) * .17;
+
+/* ---------- placeholder chamber (stands in for a scan) ---------- */
+function makeChamber(seed, R) {
+  let g = new THREE.IcosahedronGeometry(R, 24).toNonIndexed();
+  const p = g.attributes.position, col = new Float32Array(p.count * 3), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i); const n = v.clone().normalize();
+    const d = fbm(n.x * 2.2 + seed, n.y * 2.2, n.z * 2.2) * R * .45;
+    v.addScaledVector(n, -d); v.y *= .62; if (v.y < -R * .42) v.y = -R * .42 - fbm(v.x * .3, seed, v.z * .3) * .6;
+    p.setXYZ(i, v.x, v.y, v.z);
+    const k = .35 + .55 * fbm(v.x * .25, v.y * .9, v.z * .25 + seed) + (v.y / R) * .15;
+    col[i * 3] = .86 * k; col[i * 3 + 1] = .78 * k; col[i * 3 + 2] = .62 * k;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const parts = [g];
+  for (let i = 0; i < 70; i++) { // stalactites from the ceiling
+    const a = h3(i, seed, 1) * 6.283, r = Math.sqrt(h3(i, seed, 2)) * R * .62, len = 1 + h3(i, seed, 3) * R * .3;
+    const c = new THREE.ConeGeometry(.12 + h3(i, seed, 4) * .35, len, 7).toNonIndexed();
+    c.rotateX(Math.PI); c.translate(Math.cos(a) * r, R * .5 - len / 2 - fbm(Math.cos(a) * r * .2, 0, Math.sin(a) * r * .2) * R * .2, Math.sin(a) * r);
+    const cc = new Float32Array(c.attributes.position.count * 3).fill(.62);
+    for (let j = 0; j < cc.length; j += 3) { cc[j] = .72; cc[j + 1] = .66; }
+    c.setAttribute('color', new THREE.BufferAttribute(cc, 3)); c.deleteAttribute('uv'); parts.push(c);
+  }
+  g.deleteAttribute('uv');
+  g = mergeGeometries(parts); g.computeVertexNormals();
+  return g;
+}
+
+/* ---------- the three readings of a scan ---------- */
+const meshMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92, metalness: 0, side: THREE.DoubleSide });
+function fragmentGeo(g, seed) { // keep triangles in clusters, so the scan reads in pieces
+  const p = g.attributes.position, c = g.attributes.color, uv = g.attributes.uv, nm = g.attributes.normal, keep = [];
+  for (let t = 0; t < p.count; t += 3) {
+    const x = (p.getX(t) + p.getX(t + 1) + p.getX(t + 2)) / 3, y = (p.getY(t) + p.getY(t + 1) + p.getY(t + 2)) / 3, z = (p.getZ(t) + p.getZ(t + 1) + p.getZ(t + 2)) / 3;
+    if (fbm(x * .35 + seed, y * .35, z * .35) > .47) keep.push(t);
+  }
+  const np = new Float32Array(keep.length * 9), nc = new Float32Array(keep.length * 9);
+  const nu = uv ? new Float32Array(keep.length * 6) : null, nn = nm ? new Float32Array(keep.length * 9) : null;
+  keep.forEach((t, k) => { for (let j = 0; j < 9; j++) { np[k * 9 + j] = p.array[t * 3 + j]; nc[k * 9 + j] = c ? c.array[t * 3 + j] : .7; } if (nu) for (let j = 0; j < 6; j++) nu[k * 6 + j] = uv.array[t * 2 + j]; if (nn) for (let j = 0; j < 9; j++) nn[k * 9 + j] = nm.array[t * 3 + j]; });
+  const f = new THREE.BufferGeometry(); f.setAttribute('position', new THREE.BufferAttribute(np, 3)); f.setAttribute('color', new THREE.BufferAttribute(nc, 3)); if (nu) f.setAttribute('uv', new THREE.BufferAttribute(nu, 2)); if (nn) f.setAttribute('normal', new THREE.BufferAttribute(nn, 3)); else f.computeVertexNormals();
+  return f;
+}
+function pointsObj(g) {
+  const p = g.attributes.position, c = g.attributes.color, step = Math.max(1, Math.floor(p.count / 160000));
+  const np = [], nc = [];
+  for (let i = 0; i < p.count; i += step) { np.push(p.getX(i), p.getY(i), p.getZ(i)); if (c) nc.push(c.getX(i), c.getY(i), c.getZ(i)); else nc.push(.8, .75, .65); }
+  if (p.count % 3 === 0 && p.count < 400000) { // a light scan: scatter extra points inside each triangle, so the dust has body
+    const extra = Math.ceil(200000 / (p.count / 3));
+    for (let t = 0; t < p.count; t += 3) for (let e = 0; e < extra; e++) {
+      let u = h3(t, e, 1), v = h3(e, t, 2); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
+      for (let k = 0; k < 3; k++) np.push(p.getComponent(t, k) * w + p.getComponent(t + 1, k) * u + p.getComponent(t + 2, k) * v);
+      for (let k = 0; k < 3; k++) nc.push(c ? c.getComponent(t, k) * w + c.getComponent(t + 1, k) * u + c.getComponent(t + 2, k) * v : .78);
+    }
+  }
+  const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(np, 3)); pg.setAttribute('color', new THREE.Float32BufferAttribute(nc, 3));
+  return new THREE.Points(pg, new THREE.PointsMaterial({ size: .035, vertexColors: true, transparent: true, opacity: .85, depthWrite: false }));
+}
+function netObj(g, size) { // sparse vertices joined to near neighbours: the scan as a constellation
+  const p = g.attributes.position, N = 2600, pts = [];
+  for (let i = 0; i < N; i++) { const k = Math.floor(h3(i, 7, 3) * p.count); pts.push(new THREE.Vector3().fromBufferAttribute(p, k)); }
+  const r = size * .09, cell = new Map(), key = v => `${Math.floor(v.x / r)},${Math.floor(v.y / r)},${Math.floor(v.z / r)}`;
+  pts.forEach((v, i) => { const k = key(v); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(i); });
+  const seg = [];
+  pts.forEach((v, i) => {
+    let links = 0; const cx = Math.floor(v.x / r), cy = Math.floor(v.y / r), cz = Math.floor(v.z / r);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const j of cell.get(`${cx + dx},${cy + dy},${cz + dz}`) || []) {
+        if (j <= i || links >= 3) continue; if (v.distanceTo(pts[j]) < r) { seg.push(v.x, v.y, v.z, pts[j].x, pts[j].y, pts[j].z); links++; }
+      }
+    }
+  });
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+  const grp = new THREE.Group();
+  grp.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xf0e2c0, transparent: true, opacity: .35, blending: THREE.AdditiveBlending, depthWrite: false })));
+  const ng = new THREE.BufferGeometry().setFromPoints(pts);
+  grp.add(new THREE.Points(ng, new THREE.PointsMaterial({ color: 0xfff4d8, size: .09, transparent: true, opacity: .9, depthWrite: false })));
+  return grp;
+}
+
+/* ---------- slots: two scans floating apart in the dark ---------- */
+const slots = [
+  { pos: new THREE.Vector3(0, 0, 0), group: new THREE.Group(), seed: 1.3 },
+  { pos: new THREE.Vector3(15, -7, -7), rot: new THREE.Euler(0.35, 0.7, 0.5), group: new THREE.Group(), seed: 5.1 }, // the column leans into a corner of the ceiling
+];
+let mode = 'frag';
+function setScan(slot, geo, size, mat = meshMat) {
+  const s = slots[slot]; scene.remove(s.group); s.group = new THREE.Group(); s.group.position.copy(s.pos);
+  if (!geo.attributes.color) { const c = new Float32Array(geo.attributes.position.count * 3).fill(.75); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const tri = geo.index ? geo.toNonIndexed() : geo, isMesh = !s._pointCloud;
+  s.views = {
+    full: isMesh ? new THREE.Mesh(tri, mat) : pointsObj(tri),
+    frag: isMesh ? new THREE.Mesh(fragmentGeo(tri, s.seed), mat) : pointsObj(tri),
+    points: pointsObj(tri),
+    net: netObj(tri, size),
+  };
+  for (const k in s.views) { s.views[k].visible = false; s.group.add(s.views[k]); }
+  // water at the bottom of each chamber
+  const box = new THREE.Box3().setFromBufferAttribute(tri.attributes.position);
+  const water = new THREE.Mesh(new THREE.CircleGeometry(size * .42, 64), new THREE.MeshStandardMaterial({ color: 0x06292c, roughness: .08, metalness: .5, transparent: true, opacity: .85 }));
+  water.rotation.x = -Math.PI / 2; water.position.y = box.min.y + (box.max.y - box.min.y) * .12; s.group.add(water);
+  if (s.rot) s.group.rotation.copy(s.rot);
+  scene.add(s.group); applyMode(); buildBridges();
+}
+/* threads between scans: each node of one scan reaches for the nearest node of the other */
+let bridges = null;
+function buildBridges() {
+  if (bridges) { scene.remove(bridges); bridges.geometry.dispose(); bridges = null; }
+  const [a, b] = slots; if (!a.views || !b.views) return;
+  const world = s => { s.group.updateMatrixWorld(true); const pa = s.views.net.children[1].geometry.attributes.position, out = [];
+    for (let i = 0; i < pa.count; i++) out.push(new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(s.group.matrixWorld)); return out; };
+  const A = world(a), B = world(b), pairs = [];
+  for (const p of A) { let best = Infinity, q = null; for (const r of B) { const d = p.distanceToSquared(r); if (d < best) { best = d; q = r; } } pairs.push([best, p, q]); }
+  pairs.sort((x, y) => x[0] - y[0]);
+  const seg = [], col = [];
+  pairs.slice(0, 260).forEach(([d, p, q], i) => { seg.push(p.x, p.y, p.z, q.x, q.y, q.z); const k = 1 - i / 260; col.push(k, k * .93, k * .8, k * .5, k * .9, k * .95); });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  bridges = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false }));
+  scene.add(bridges);
+}
+function applyMode() {
+  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = (k === mode) || (k === 'net' && mode === 'frag');
+}
+// no generated stand-in caves here: only the real scans appear, so nothing can be mistaken for them
+sun.target.position.copy(slots[0].pos); shaft.position.set(slots[0].pos.x, 18, slots[0].pos.z);
+
+/* ---------- loading real scans ---------- */
+function normalize(geo) {
+  geo.computeBoundingBox(); const b = geo.boundingBox, c = new THREE.Vector3(), sz = new THREE.Vector3();
+  b.getCenter(c); b.getSize(sz); geo.translate(-c.x, -c.y, -c.z);
+  const k = 24 / Math.max(sz.x, sz.y, sz.z); geo.scale(k, k, k);
+  if (geo.attributes.color) { // some scanners store 0..255 colours
+    const a = geo.attributes.color.array; let mx = 0; for (let i = 0; i < a.length; i += 97) mx = Math.max(mx, a[i]); if (mx > 1.5) for (let i = 0; i < a.length; i++) a[i] /= 255;
+  }
+  return geo;
+}
+const scanMats = new Set(); let lastMat = null; // the scan's own textured material, if it had one
+function sampleTexture(g, tex) { // paint each vertex with the photo under it, so points and net carry the rock's colour
+  const img = tex.image, cv = document.createElement('canvas'), W = cv.width = Math.min(img.width, 1024), H = cv.height = Math.min(img.height, 1024);
+  const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, W, H); const d = cx.getImageData(0, 0, W, H).data;
+  const uv = g.attributes.uv, col = new Float32Array(uv.count * 3);
+  for (let i = 0; i < uv.count; i++) {
+    let u = uv.getX(i) % 1, v = uv.getY(i) % 1; if (u < 0) u += 1; if (v < 0) v += 1; if (!tex.flipY) v = v; else v = 1 - v;
+    const k = (Math.floor(v * (H - 1)) * W + Math.floor(u * (W - 1))) * 4;
+    col[i * 3] = Math.pow(d[k] / 255, 2.2); col[i * 3 + 1] = Math.pow(d[k + 1] / 255, 2.2); col[i * 3 + 2] = Math.pow(d[k + 2] / 255, 2.2);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
+function geoFromObject(obj) {
+  const list = []; obj.updateMatrixWorld(true); lastMat = null;
+  obj.traverse(o => { if (o.isMesh || o.isPoints) { let g = o.geometry.clone().applyMatrix4(o.matrixWorld); if (g.index && !g.attributes.normal && o.isMesh) g.computeVertexNormals(); g = g.index ? g.toNonIndexed() : g;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (m && m.map && g.attributes.uv && !g.attributes.color) { try { sampleTexture(g, m.map); } catch (e) { console.warn(e); } }
+    if (m && m.map && !lastMat) { lastMat = m; m.side = THREE.DoubleSide; m.roughness = .85; m.emissive = new THREE.Color(0xffffff); m.emissiveMap = m.map; m.emissiveIntensity = .12; scanMats.add(m); m.metalness = 0; m.aoMap = null; m.vertexColors = false; m.needsUpdate = true; }
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(.75), 3));
+    if (g.attributes.color.itemSize === 4) { const a = g.attributes.color.array, n = new Float32Array(a.length / 4 * 3); for (let i = 0, j = 0; i < a.length; i += 4, j += 3) { n[j] = a[i]; n[j + 1] = a[i + 1]; n[j + 2] = a[i + 2]; } g.setAttribute('color', new THREE.BufferAttribute(n, 3)); }
+    list.push(g); } });
+  return list.length === 1 ? list[0] : mergeGeometries(list);
+}
+let nextSlot = 0;
+async function loadFile(f) {
+  const ext = f.name.split('.').pop().toLowerCase(), slot = nextSlot++ % 2;
+  msg(`cargando ${f.name}...`);
+  try {
+    const buf = await f.arrayBuffer(); let geo;
+    if (ext === 'ply') geo = new PLYLoader().parse(buf);
+    else if (ext === 'stl') geo = new STLLoader().parse(buf);
+    else if (ext === 'obj') geo = geoFromObject(new OBJLoader().parse(new TextDecoder().decode(buf)));
+    else if (ext === 'glb' || ext === 'gltf') geo = geoFromObject((await new GLTFLoader().parseAsync(buf, '')).scene);
+    else { msg(`formato no reconocido: ${f.name}`); return; }
+    slots[slot]._pointCloud = ext === 'ply' && !geo.index; // a PLY without faces is a point cloud
+    setScan(slot, normalize(geo), 24, lastMat || meshMat);
+    msg(`${f.name} en la cámara ${slot + 1}`);
+  } catch (e) { msg(`no se pudo leer ${f.name}`); console.error(e); }
+}
+async function loadURL(url, slot, label) {
+  try {
+    // the page may not fetch data: URIs, so the geometry buffer is unpacked here and handed to the loader as an in-memory GLB
+    msg(`subiendo ${label}...`);
+    const res = await fetch(url); if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    const json = JSON.parse(await res.text()), uri = json.buffers[0].uri, bin = Uint8Array.from(atob(uri.slice(uri.indexOf(',') + 1)), ch => ch.charCodeAt(0));
+    delete json.buffers[0].uri;
+    const jb = new TextEncoder().encode(JSON.stringify(json)), jl = Math.ceil(jb.length / 4) * 4, bl = Math.ceil(bin.length / 4) * 4;
+    const glb = new Uint8Array(12 + 8 + jl + 8 + bl), dv = new DataView(glb.buffer);
+    dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.length, true);
+    dv.setUint32(12, jl, true); dv.setUint32(16, 0x4E4F534A, true); glb.fill(0x20, 20, 20 + jl); glb.set(jb, 20);
+    dv.setUint32(20 + jl, bl, true); dv.setUint32(24 + jl, 0x004E4942, true); glb.set(bin, 28 + jl);
+    const gltf = await new GLTFLoader().parseAsync(glb.buffer, url.slice(0, url.lastIndexOf('/') + 1));
+    const geo = geoFromObject(gltf.scene); setScan(slot, normalize(geo), 24, lastMat || meshMat);
+    return true;
+  } catch (e) { console.error(e); msg(`no se pudo cargar ${label}: ${e.message || e}`); return false; }
+}
+Promise.all([loadURL('escaneos/cen01-techo.gltf.json', 0, 'Cen1 · techo'), loadURL('escaneos/cen42-columna.gltf.json', 1, 'Cen42 · columna')])
+  .then(ok => { if (ok.every(Boolean)) { msg('Cen1 · techo   ·   Cen42 · columna'); setTimeout(() => msg(''), 6000); } });
+const drop = document.getElementById('drop');
+addEventListener('dragover', e => { e.preventDefault(); drop.style.display = 'flex'; });
+addEventListener('dragleave', e => { if (!e.relatedTarget) drop.style.display = 'none'; });
+addEventListener('drop', e => { e.preventDefault(); drop.style.display = 'none'; for (const f of e.dataTransfer.files) loadFile(f); });
+
+/* ---------- sound: struck stone with cave echo ---------- */
+let AC = null, send;
+function audio() {
+  if (AC) return; AC = new (window.AudioContext || window.webkitAudioContext)();
+  const master = AC.createGain(); master.gain.value = .8; master.connect(AC.destination);
+  const len = AC.sampleRate * 4, ir = AC.createBuffer(2, len, AC.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.8); }
+  const rev = AC.createConvolver(); rev.buffer = ir; const rg = AC.createGain(); rg.gain.value = .55; rev.connect(rg).connect(master);
+  const dl = AC.createDelay(2); dl.delayTime.value = .43; const fb = AC.createGain(); fb.gain.value = .48; const lp = AC.createBiquadFilter(); lp.frequency.value = 2200;
+  dl.connect(lp).connect(fb).connect(dl); lp.connect(master); lp.connect(rev);
+  send = AC.createGain(); send.connect(master); send.connect(dl); send.connect(rev);
+  const nb = AC.createBuffer(1, AC.sampleRate * 3, AC.sampleRate), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+  const ns = AC.createBufferSource(); ns.buffer = nb; ns.loop = true; const nf = AC.createBiquadFilter(); nf.frequency.value = 300; nf.Q.value = 4;
+  const ng = AC.createGain(); ng.gain.value = .05; ns.connect(nf).connect(ng).connect(rev); ns.start();
+}
+function strike(freq, vol = .35) {
+  if (!AC) return; const t = AC.currentTime;
+  [[1, 1, 2.8], [2.756, .5, 1.4], [5.404, .25, .7], [8.933, .12, .35]].forEach(([r, a, dec]) => {
+    for (const det of [1, 1.004]) { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = freq * r * det;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * a * .5, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dec);
+      o.connect(g).connect(send); o.start(t); o.stop(t + dec + .05); }
+  });
+}
+const touch = () => strike(160 + Math.max(0, Math.min(1, (camera.position.y + 8) / 14)) * 380);
+
+/* ---------- navigation: drag or pointer lock to look, keys to drift ---------- */
+let yaw = 0, pitch = 1.15, dragging = false, locked = false, lastX = 0, lastY = 0, moved = 0;
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'Space') { audio(); touch(); e.preventDefault(); } });
+addEventListener('keyup', e => { keys[e.code] = false; });
+const start = document.getElementById('start');
+start.addEventListener('click', () => {
+  audio(); start.style.display = 'none';
+  try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+});
+document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === renderer.domElement; });
+renderer.domElement.addEventListener('pointerdown', e => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; });
+addEventListener('pointerup', () => { if (dragging && moved < 4) { audio(); touch(); } dragging = false; });
+addEventListener('pointermove', e => {
+  let dx = 0, dy = 0;
+  if (locked) { dx = e.movementX; dy = e.movementY; }
+  else if (dragging) { dx = e.clientX - lastX; dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY; moved += Math.abs(dx) + Math.abs(dy); }
+  yaw -= dx * .0025; pitch = Math.max(-1.45, Math.min(1.45, pitch - dy * .0025));
+});
+
+/* ---------- ui ---------- */
+const bLamp = document.getElementById('lLamp'), bSun = document.getElementById('lSun');
+let light = 'lamp';
+bLamp.onclick = () => { light = 'lamp'; bLamp.classList.add('on'); bSun.classList.remove('on'); };
+bSun.onclick = () => { light = 'sun'; bSun.classList.add('on'); bLamp.classList.remove('on'); };
+document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+  mode = b.dataset.m; document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); applyMode();
+});
+const q = new URLSearchParams(location.search);
+if (q.get('luz') === 'sol') bSun.onclick();
+if (q.get('lectura')) document.querySelector(`[data-m="${q.get('lectura')}"]`)?.onclick();
+if (q.has('sinportada')) start.style.display = 'none';
+if (q.get('cam')) { const c = q.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); yaw = c[3] || 0; pitch = c[4] || 0; }
+
+/* ---------- loop ---------- */
+const clock = new THREE.Clock(), vel = new THREE.Vector3();
+function frame() {
+  const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
+  camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), r = new THREE.Vector3(-f.z, 0, f.x), want = new THREE.Vector3();
+  if (keys.KeyW || keys.ArrowUp) want.add(f); if (keys.KeyS || keys.ArrowDown) want.sub(f);
+  if (keys.KeyD || keys.ArrowRight) want.add(r); if (keys.KeyA || keys.ArrowLeft) want.sub(r);
+  if (keys.KeyE) want.y += 1; if (keys.KeyQ) want.y -= 1;
+  vel.lerp(want.multiplyScalar(4.5), .06); camera.position.addScaledVector(vel, dt);
+  // a slow breathing drift, as in a dream
+  camera.position.y += Math.sin(t * .6) * .002;
+  const sunOn = light === 'sun';
+  lamp.intensity += ((sunOn ? 10 : 140 * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
+  sun.intensity += ((sunOn ? 320 : 0) - sun.intensity) * .05;
+  ambient.intensity += ((sunOn ? .35 : .1) - ambient.intensity) * .05;
+  shaftMat.opacity += ((sunOn ? .07 : 0) - shaftMat.opacity) * .05;
+  shaft.position.x = slots[0].pos.x + Math.sin(t * .05) * 1.5; sun.position.x = shaft.position.x;
+  scene.fog.density = sunOn ? .012 : .02;
+  for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 : .12) - m.emissiveIntensity) * .05;
+  if (bridges) bridges.material.opacity = .3 + .2 * Math.sin(t * .45);
+  for (const s of slots) if (s.views) s.views.net.children[0].material.opacity = (mode === 'net' ? .3 : .06) + .04 * Math.sin(t * .7 + s.seed);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
