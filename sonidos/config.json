@@ -1,0 +1,10 @@
+{
+  "volumen": 1,
+  "eco": 2,
+  "gotas": { "on": true, "vol": 0.9, "cantidad": 5 },
+  "azul": { "on": true, "vol": 0.95, "cantidad": 3 },
+  "canto": { "on": true, "vol": 0.15 },
+  "selva": { "on": true, "vol": 0.8 },
+  "fondo": { "on": true, "vol": 2 },
+  "tocar": { "on": true, "vol": 1 }
+}
