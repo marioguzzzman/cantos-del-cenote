@@ -43,7 +43,7 @@
   <h1>Cantos del cenote · prueba 03</h1>
   <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
   <div class="row"><span>lectura</span><button data-m="full">malla</button><button data-m="frag" class="on">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
-  <div class="hint">La linterna sigue al ratón. Lleva el cursor hacia un borde para girar la mirada. Mantén el botón izquierdo para avanzar hacia donde apuntas, el derecho para retroceder; la rueda acerca y aleja. Un clic corto toca la roca. Escucha: el agua vive en lo azul, el canto en las estalactitas. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
+  <div class="hint">La linterna sigue al ratón. Lleva el cursor hacia un borde para girar la mirada. Mantén el botón izquierdo para avanzar hacia donde apuntas, el derecho para retroceder; la rueda acerca y aleja. Un clic corto toca la roca. Escucha: afuera, la selva; adentro, silencio, gotas y eco; el agua en lo azul, el canto en las estalactitas. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
 </div>
 <div id="start">Entrar al cenote<small>Dos escaneos de diciembre de 2024: Cen1, un techo, y Cen42, una columna. Se recorre con el ratón. Mejor con audífonos.</small></div>
 <div id="drop">suelta los escaneos</div>
@@ -294,7 +294,7 @@ addEventListener('dragleave', e => { if (!e.relatedTarget) drop.style.display = 
 addEventListener('drop', e => { e.preventDefault(); drop.style.display = 'none'; for (const f of e.dataTransfer.files) loadFile(f); });
 
 /* ---------- where the sounds live: the blue of the scans (water) and the stalactites (chant) ---------- */
-const emit = { water: [], chant: [] }; // world positions
+const emit = { water: [], chant: [], body: [] }; // world positions
 function findEmitters(si, tri, size) {
   const s = slots[si], p = tri.attributes.position, c = tri.attributes.color;
   s.group.updateMatrixWorld(true);
@@ -336,7 +336,9 @@ function findEmitters(si, tri, size) {
     const ax = sz.x >= sz.y && sz.x >= sz.z ? 'x' : sz.y >= sz.z ? 'y' : 'z';
     for (const f of [-.4, -.2, 0, .2, .4]) { const v = ctr.clone(); v[ax] += sz[ax] * f; s.chant.push(toWorld(v)); }
   }
-  emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []);
+  const np = s.views.net.children[1].geometry.attributes.position; s.body = [];
+  for (let i = 0; i < np.count; i += 4) s.body.push(toWorld(new THREE.Vector3().fromBufferAttribute(np, i)));
+  emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []); emit.body = slots.flatMap(x => x.body || []);
   showEmitters();
   console.log(`sonido: escaneo ${si + 1}, ${s.water.length} focos de agua y ${s.chant.length} de canto`);
 }
@@ -352,7 +354,7 @@ function showEmitters() { // ?debug=sonido draws the sound sources
 function nearest(list, from) { let best = Infinity, at = null; for (const v of list) { const d = v.distanceToSquared(from); if (d < best) { best = d; at = v; } } return [Math.sqrt(best), at]; }
 
 /* ---------- sound: a cave that echoes, water near the blue, a chant near the stalactites ---------- */
-let AC = null, send, bed, water, chant, master;
+let AC = null, send, bed, water, chant, master, jungle;
 const noiseBuf = sec => { const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
 const loopNoise = (sec = 4) => { const n = AC.createBufferSource(); n.buffer = noiseBuf(sec); n.loop = true; n.start(); return n; };
 const filt = (type, f, Q = 1) => { const b = AC.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = Q; return b; };
@@ -378,16 +380,23 @@ function audio() {
     const dl = AC.createDelay(2); dl.delayTime.value = t; const fb = gain(fbk), lp = filt('lowpass', 1800), sp = new StereoPannerNode(AC, { pan });
     send.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(sp).connect(gain(.5)).connect(master); lp.connect(gain(.3)).connect(rev);
   }
-  // bed: the low breath of the cave and a hush of air, always there
+  // bed: inside, almost silence. Only the low breath of the cave and a hush of air
   bed = gain(1); bed.connect(master); bed.connect(send);
-  loopNoise().connect(filt('lowpass', 110)).connect(gain(.22)).connect(bed);
-  const air = loopNoise(); air.connect(filt('bandpass', 700, .6)).connect(gain(.012)).connect(send);
-  const wind = gain(.02); loopNoise().connect(filt('bandpass', 260, 3)).connect(wind).connect(send); lfo(.07, .018, wind.gain);
-  // water: lapping, a babble of filtered noise, and bubbles
-  water = voice(.35);
-  const lap = gain(.25); loopNoise().connect(filt('lowpass', 420)).connect(lap).connect(water.synth); lfo(.23, .2, lap.gain); lfo(.37, .1, lap.gain);
-  water.bands = [];
-  for (let i = 0; i < 5; i++) { const bp = filt('bandpass', 500 + i * 300, 9); loopNoise().connect(bp).connect(gain(.55)).connect(water.synth); water.bands.push(bp); }
+  loopNoise().connect(filt('lowpass', 90)).connect(gain(.07)).connect(bed);
+  loopNoise().connect(filt('bandpass', 700, .6)).connect(gain(.004)).connect(send);
+  // outside: the jungle. Insects, crickets, leaves, and birds (see birdCall). It is muffled as you go in
+  jungle = gain(0); jungle.muf = filt('lowpass', 9000); jungle.connect(jungle.muf).connect(master); jungle.muf.connect(gain(.08)).connect(send);
+  const cic = gain(.03); loopNoise().connect(filt('bandpass', 5200, 4)).connect(cic).connect(jungle); lfo(31, .025, cic.gain); lfo(.09, .02, cic.gain);
+  const cic2 = gain(.018); loopNoise().connect(filt('bandpass', 7400, 6)).connect(cic2).connect(jungle); lfo(43, .015, cic2.gain); lfo(.05, .012, cic2.gain);
+  for (const [f, rate, pan] of [[4300, 11, -.7], [3900, 9.3, .6]]) { // crickets
+    const o = AC.createOscillator(); o.frequency.value = f; const g = gain(0), sp = new StereoPannerNode(AC, { pan });
+    const gate = AC.createOscillator(); gate.type = 'square'; gate.frequency.value = rate; const gd = gain(.012); gate.connect(gd).connect(g.gain);
+    const env = gain(0); o.connect(g).connect(env).connect(sp).connect(jungle); lfo(.3 + Math.random() * .2, 1, env.gain); o.start(); gate.start();
+  }
+  const leaves = gain(.05); loopNoise().connect(filt('bandpass', 1400, .7)).connect(leaves).connect(jungle); lfo(.08, .04, leaves.gain); lfo(.21, .015, leaves.gain);
+  // water: still water. Barely a sound of its own; what you hear are drops falling into it (see plink)
+  water = voice(.6);
+  const still = gain(.03); loopNoise().connect(filt('lowpass', 260)).connect(still).connect(water.synth); lfo(.11, .02, still.gain);
   // chant: the rubbed-stone harmonics as a slow, breathing choir
   chant = voice(.9);
   for (const [f0, amp] of [[146.83, 1], [220, .7], [293.66, .45]]) {
@@ -402,7 +411,6 @@ function audio() {
     const saw = AC.createOscillator(); saw.type = 'sawtooth'; saw.frequency.value = f0; vd.connect(saw.frequency); // a hummed "o"
     const vo = gain(.0); saw.connect(filt('bandpass', 420, 6)).connect(vo).connect(chant.synth); saw.connect(filt('bandpass', 820, 8)).connect(vo); lfo(.04 + Math.random() * .04, amp * .05, vo.gain); saw.start();
   }
-  scheduleDrip();
   for (const [name, v] of [['agua', water], ['canto', chant], ['eco', null]]) recording(name, v); // real recordings, if they are in sonidos/
 }
 async function recording(name, v) {
@@ -415,21 +423,24 @@ async function recording(name, v) {
     } catch (e) { /* keep the synthesized voice */ }
   }
 }
-function scheduleDrip() { // drops falling somewhere in the dark, each one answered by the echo
-  setTimeout(scheduleDrip, 700 + Math.random() * 3200);
-  if (!AC || AC.state !== 'running') return;
-  const t = AC.currentTime, o = AC.createOscillator(), g = gain(0), f = 900 + Math.random() * 1700;
-  const p = new PannerNode(AC, { panningModel: 'HRTF', refDistance: 3, rolloffFactor: 1 });
-  p.positionX.value = camera.position.x + (Math.random() - .5) * 24; p.positionY.value = camera.position.y + 3 + Math.random() * 8; p.positionZ.value = camera.position.z + (Math.random() - .5) * 24;
-  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 1.9, t + .05);
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.09, t + .003); g.gain.exponentialRampToValueAtTime(.0001, t + .09);
-  o.connect(g).connect(p); p.connect(master); p.connect(gain(1.4)).connect(send); o.start(t); o.stop(t + .12);
+function plink(pos, k, wet = 1.6) { // a drop on still water: a small rising "plink", then the echo
+  const t = AC.currentTime, o = AC.createOscillator(), g = gain(0), f = 700 + Math.random() * 900;
+  const p = new PannerNode(AC, { panningModel: 'HRTF', refDistance: 2.5, rolloffFactor: 1.2 });
+  p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z;
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * (2 + Math.random()), t + .06);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.1 * k, t + .002); g.gain.exponentialRampToValueAtTime(.0001, t + .11);
+  o.connect(g).connect(p); p.connect(master); p.connect(gain(wet)).connect(send); o.start(t); o.stop(t + .14);
 }
-function bubble(v, k) {
-  const t = AC.currentTime, o = AC.createOscillator(), g = gain(0), f = 250 + Math.random() * 500;
-  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.4, t + .04);
-  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.12 * k, t + .005); g.gain.exponentialRampToValueAtTime(.0001, t + .06);
-  o.connect(g).connect(v.pan); o.start(t); o.stop(t + .08);
+function birdCall(k) { // a bird somewhere outside, a few falling or rising notes
+  const t0 = AC.currentTime, sp = new StereoPannerNode(AC, { pan: Math.random() * 2 - 1 }), g = gain(.05 * k);
+  sp.connect(g).connect(jungle);
+  const base = 1800 + Math.random() * 2200, notes = 2 + Math.floor(Math.random() * 4), up = Math.random() < .5, gap = .08 + Math.random() * .15;
+  for (let i = 0; i < notes; i++) {
+    const t = t0 + i * gap, o = AC.createOscillator(), e = gain(0), f = base * (up ? 1 + i * .08 : 1 - i * .06);
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * (up ? 1.25 : .8), t + gap * .8);
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(1, t + .01); e.gain.exponentialRampToValueAtTime(.0001, t + gap * .9);
+    o.connect(e).connect(sp); o.start(t); o.stop(t + gap);
+  }
 }
 const near01 = (d, inner, outer) => { const x = Math.max(0, Math.min(1, (outer - d) / (outer - inner))); return x * x * (3 - 2 * x); };
 const _fw = new THREE.Vector3(), _up = new THREE.Vector3();
@@ -444,10 +455,14 @@ function updateSound(dt) {
     v.pan.positionX.setTargetAtTime(at.x, t, .4); v.pan.positionY.setTargetAtTime(at.y, t, .4); v.pan.positionZ.setTargetAtTime(at.z, t, .4);
     v.level.gain.setTargetAtTime(k * top, t, .6); return k;
   };
-  const kw = place(water, emit.water, 2, 15, .9), kc = place(chant, emit.chant, 2.5, 17, 1.1);
-  bed.gain.setTargetAtTime(1 - .55 * Math.max(kw, kc), t, 1); // the cave steps back when something sings
-  if (Math.random() < dt * 6) water.bands[Math.floor(Math.random() * water.bands.length)].frequency.setTargetAtTime(350 + Math.random() * 1500, t, .05);
-  if (kw > .2 && Math.random() < dt * 5 * kw) bubble(water, kw);
+  const kw = place(water, emit.water, 2, 14, .8), kc = place(chant, emit.chant, 2.5, 16, .75);
+  // far from the rock: the jungle. Inside: silence, drops, echo
+  const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
+  jungle.gain.setTargetAtTime(.9 * (1 - inside), t, 1.2); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, 1.2);
+  send.gain.setTargetAtTime(.5 + .9 * inside, t, 1.5);
+  if (Math.random() < dt * .7 * (1 - inside)) birdCall(1 - inside);
+  if (Math.random() < dt * (.08 + .45 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), .4 + .6 * inside);
+  if (kw > .05 && Math.random() < dt * 1.6 * kw) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, .6 + .6 * kw); }
 }
 function strike(freq, vol = .35) {
   if (!AC) return; const t = AC.currentTime;
