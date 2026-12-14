@@ -285,7 +285,8 @@ async function loadURL(url, slot, label) {
     return true;
   } catch (e) { console.error(e); msg(`no se pudo cargar ${label}: ${e.message || e}`); return false; }
 }
-Promise.all([loadURL('escaneos/cen01-techo.gltf.json', 0, 'Cen1 · techo'), loadURL('escaneos/cen42-columna.gltf.json', 1, 'Cen42 · columna')])
+if (location.protocol === 'file:') msg('Abierto con doble clic, el navegador no deja leer los escaneos. Ábrelo desde un servidor: en esta carpeta, python3 -m http.server, y entra a http://localhost:8000');
+else Promise.all([loadURL('escaneos/cen01-techo.gltf.json', 0, 'Cen1 · techo'), loadURL('escaneos/cen42-columna.gltf.json', 1, 'Cen42 · columna')])
   .then(ok => { if (ok.every(Boolean)) { msg('Cen1 · techo   ·   Cen42 · columna'); setTimeout(() => msg(''), 6000); } });
 const drop = document.getElementById('drop');
 addEventListener('dragover', e => { e.preventDefault(); drop.style.display = 'flex'; });
