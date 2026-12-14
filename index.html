@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cantos del cenote · prueba 03</title>
-<meta name="claude:search" content="Un espacio 3D navegable en primera persona con dos escaneos fotogramétricos reales de un cenote de Tulum (un techo y una columna) flotando en la oscuridad. El visitante gira, desplaza y acerca la escena con el ratón como en un programa 3D, ilumina con una linterna que sigue al cursor o con un haz de sol cenital, y escucha gotas con eco cuyas capas (agua, canto, selva) ajusta en un panel de sonido, y cambia la lectura de los escaneos entre malla completa, fragmentos, puntos y red. Prueba de arte web inmersiva, tipo exploración onírica de cenotes.">
+<meta name="claude:search" content="Un espacio 3D navegable en primera persona con dos escaneos fotogramétricos reales de un cenote de Tulum (un techo y una columna) flotando en la oscuridad. El visitante gira, desplaza y acerca la escena con el ratón como en un programa 3D, ilumina con una linterna que sigue al cursor o con un haz de sol cenital, cambia entre cuatro modos de navegación (orbitar, flotar, apuntar, deriva), y ajusta la linterna y las capas de sonido (gotas, agua, canto, selva) en un panel, y cambia la lectura de los escaneos entre malla completa, fragmentos, puntos y red. Prueba de arte web inmersiva, tipo exploración onírica de cenotes.">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; }
@@ -28,12 +28,14 @@
   #start small { font-size: 13px; font-style: normal; opacity: .7; margin-top: 10px; max-width: 420px; line-height: 1.5; }
   #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #d8d0bf;
     font: italic 20px Georgia, serif; background: rgba(0,0,0,.6); pointer-events: none; }
-  #snd { position: fixed; top: 14px; right: 16px; color: #b9b2a3; font: 13px/1.5 Georgia, "Times New Roman", serif; background: rgba(0,0,0,.6);
+  #snd { position: fixed; top: 14px; right: 16px; max-height: calc(100vh - 28px); overflow-y: auto; color: #b9b2a3; font: 13px/1.5 Georgia, "Times New Roman", serif; background: rgba(8,7,6,.86);
     border: 1px solid #3c372f; border-radius: 3px; padding: 6px 12px; max-width: 300px; user-select: none; }
   #snd summary { cursor: pointer; color: #d8d0bf; font-style: italic; }
   #snd .s { margin: 8px 0; } #snd label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
   #snd .r { display: grid; grid-template-columns: 64px 1fr 34px; gap: 6px; align-items: center; opacity: .85; font-size: 12px; }
   #snd input[type=range] { width: 100%; accent-color: #d8d0bf; } #snd .v { text-align: right; opacity: .7; }
+  #snd .hd { color: #d8d0bf; font-style: italic; margin: 10px 0 2px; border-top: 1px solid #3c372f; padding-top: 6px; }
+  #snd .s button { margin: 2px 2px 2px 0; padding: 2px 7px; }
   #snd .note { font-size: 11px; opacity: .6; margin: 6px 0; } #snd .off .r { opacity: .35; }
   #msg { position: fixed; top: 16px; left: 18px; color: #d8d0bf; font: italic 13px Georgia, serif; opacity: .8; }
 </style>
@@ -46,12 +48,12 @@
 </head>
 <body>
 <div id="msg"></div>
-<details id="snd"><summary>sonido</summary><div id="sndBody"></div></details>
+<details id="snd"><summary>ajustes</summary><div id="sndBody"></div></details>
 <div id="ui">
   <h1>Cantos del cenote · prueba 03</h1>
   <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
   <div class="row"><span>lectura</span><button data-m="full">malla</button><button data-m="frag" class="on">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
-  <div class="hint">Arrastra para girar la escena, arrastra con el botón derecho para desplazarte, y usa la rueda para acercarte hacia el cursor. Doble clic sobre la roca te lleva ahí. Un clic corto toca la roca. La linterna sigue al ratón. Los sonidos se ajustan en el panel «sonido», arriba a la derecha. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
+  <div class="hint">Teclas 1 a 4 para cambiar la navegación: orbitar, flotar, apuntar, deriva. Un clic corto toca la roca, y la linterna sigue al ratón. La navegación, la linterna y el sonido se ajustan en el panel «ajustes», arriba a la derecha. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
 </div>
 <div id="start">Entrar al cenote<small>Dos escaneos de diciembre de 2024: Cen1, un techo, y Cen42, una columna. Se recorre con el ratón. Mejor con audífonos.</small></div>
 <div id="drop">suelta los escaneos</div>
@@ -488,6 +490,7 @@ function strike(freq, vol = .35) {
 const touch = () => { if (!cfg.tocar.on) return; const [d] = nearest(emit.chant, camera.position); strike(d < 8 ? [146.83, 220, 293.66][Math.floor(Math.random() * 3)] : 160 + Math.max(0, Math.min(1, (camera.position.y + 8) / 14)) * 380, .35 * cfg.tocar.vol); };
 
 /* ---------- sound settings: a panel to tune each layer, kept in this browser ---------- */
+const NAV = [['orbitar', 'orbitar'], ['flotar', 'flotar'], ['apuntar', 'apuntar'], ['deriva', 'deriva']];
 const SOUNDS = [ // key, label, default on, default volume, drops per minute (if it has them)
   ['gotas', 'gotas que caen', true, 1, 12],
   ['azul', 'gotas en el agua azul', true, 1, 30],
@@ -496,7 +499,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { volumen: 1, eco: 1 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, volumen: 1, eco: 1 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -507,7 +510,10 @@ function slider(path, label, min, max, step) {
   return `<div class="r"><span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-p="${path}"><span class="v">${val}</span></div>`;
 }
 function renderPanel() {
-  let h = `<div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}</div>`;
+  let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
+    <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
+    <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
+    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}</div>`;
   for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1)}</div>`;
   h += `<div class="note">Se guarda en este navegador. Para que sea la configuración de todos, copia y pega el texto en sonidos/config.json del repositorio.</div>
     <button id="sCopy">copiar configuración</button><button id="sReset">restablecer</button><div class="note" id="sOut"></div>`;
@@ -518,45 +524,128 @@ function renderPanel() {
     if (i.type === 'checkbox') i.closest('.s').classList.toggle('off', !v); else i.nextElementSibling.textContent = v;
     save();
   });
+  body.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => setNav(b.dataset.nav));
   document.getElementById('sCopy').onclick = async () => {
     const txt = JSON.stringify(cfg, null, 2), out = document.getElementById('sOut');
     try { await navigator.clipboard.writeText(txt); out.textContent = 'Copiada.'; } catch (e) { out.textContent = txt; }
   };
-  document.getElementById('sReset').onclick = () => { try { localStorage.removeItem(STORE); } catch (e) {} cfg = merge(defaults(), structuredClone(fileCfg)); renderPanel(); };
+  document.getElementById('sReset').onclick = () => { try { localStorage.removeItem(STORE); } catch (e) {} cfg = merge(defaults(), structuredClone(fileCfg)); renderPanel(); setNav(cfg.nav, true); };
 }
 cfg = merge(defaults(), saved()); renderPanel();
-if (location.protocol !== 'file:') fetch('sonidos/config.json').then(r => r.ok ? r.json() : {}).then(j => { fileCfg = j || {}; cfg = merge(merge(defaults(), structuredClone(fileCfg)), saved()); renderPanel(); }).catch(() => {});
+if (location.protocol !== 'file:') fetch('sonidos/config.json').then(r => r.ok ? r.json() : {}).then(j => { fileCfg = j || {}; cfg = merge(merge(defaults(), structuredClone(fileCfg)), saved()); renderPanel(); setNav(cfg.nav, true); }).catch(() => {});
 
-/* ---------- navigation, as in 3D programs: drag to orbit, right-drag to pan, wheel to zoom toward the cursor,
-   double-click on the rock to fly there. A short click touches the rock. The lantern follows the cursor. ---------- */
-let mx = 0, my = 0, downT = 0, downX = 0, downY = 0;
-const keys = {};
-addEventListener('keydown', e => { if (e.target.closest && e.target.closest('#snd')) return; keys[e.code] = true; if (e.code === 'Space') { audio(); touch(); e.preventDefault(); } });
+/* ---------- navigation: four ways to move, switched with keys 1 to 4 or in the panel
+   1 orbitar: as in 3D programs. Drag to orbit, right-drag to pan, wheel to zoom toward the cursor, double-click flies to the rock.
+   2 flotar: from inside. Drag to look around, the wheel pushes you forward or back and you keep gliding, right-drag rises, sinks or slides.
+   3 apuntar: the gaze turns toward the edge where the cursor is, hold the left button to glide toward it, the right to drift back.
+   4 deriva: the body drifts by itself through the cave; the mouse only tilts the gaze, the wheel changes the speed.
+   In every mode a short click touches the rock and the lantern follows the cursor. ---------- */
+let mx = 0, my = 0, downT = 0, downX = 0, downY = 0, hover = false, drag = null, yaw = 0, pitch = 1.15, wander = null, wanderT = 0, driftSpeed = 1;
+const keys = {}, vel = new THREE.Vector3(), lastSway = new THREE.Vector3();
+const HINTS = {
+  orbitar: 'orbitar · arrastra para girar la escena, botón derecho para desplazarte, rueda para acercarte, doble clic para volar a la roca',
+  flotar: 'flotar · arrastra para mirar alrededor, la rueda te empuja hacia adelante o atrás, arrastra con el botón derecho para subir, bajar o ir de lado',
+  apuntar: 'apuntar · lleva el cursor a un borde para girar, mantén el botón izquierdo para ir hacia donde apuntas, el derecho para retroceder',
+  deriva: 'deriva · flotas solo por la cueva, el ratón inclina la mirada y la rueda cambia la velocidad',
+};
+addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('#snd')) return; keys[e.code] = true;
+  if (e.code === 'Space') { audio(); touch(); e.preventDefault(); }
+  const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (n >= 0) setNav(NAV[n][0]);
+});
 addEventListener('keyup', e => { keys[e.code] = false; });
 const start = document.getElementById('start');
 start.addEventListener('click', () => { audio(); start.style.display = 'none'; });
 const cv = renderer.domElement, aim = e => { mx = e.clientX / innerWidth * 2 - 1; my = -(e.clientY / innerHeight) * 2 + 1; };
 const controls = new OrbitControls(camera, cv);
 Object.assign(controls, { enableDamping: true, dampingFactor: .08, screenSpacePanning: true, zoomToCursor: true, rotateSpeed: .55, panSpeed: .9, zoomSpeed: .9, minDistance: .3, maxDistance: 90 });
-const setLook = (yaw, pitch, dist = 10) => { controls.target.copy(camera.position).add(new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(dist)); controls.update(); };
+const lookDir = (yw, pt) => new THREE.Vector3(-Math.sin(yw) * Math.cos(pt), Math.sin(pt), -Math.cos(yw) * Math.cos(pt));
+const setLook = (yw, pt, dist = 10) => { yaw = yw; pitch = pt; controls.target.copy(camera.position).addScaledVector(lookDir(yw, pt), dist); controls.update(); };
 setLook(0, 1.15);
-cv.addEventListener('pointermove', aim);
-cv.addEventListener('pointerdown', e => { audio(); aim(e); downT = performance.now(); downX = e.clientX; downY = e.clientY; });
-cv.addEventListener('pointerup', e => { if (e.button === 0 && performance.now() - downT < 250 && Math.hypot(e.clientX - downX, e.clientY - downY) < 5) touch(); });
+function lookFromCamera() { const d = new THREE.Vector3(); camera.getWorldDirection(d); yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(Math.max(-1, Math.min(1, d.y))); }
+function setNav(k, quiet) {
+  if (!HINTS[k]) k = 'orbitar';
+  lookFromCamera(); camera.rotation.z = 0; cfg.nav = k; if (!quiet) save();
+  controls.enabled = k === 'orbitar'; if (k === 'orbitar') setLook(yaw, pitch, 6);
+  vel.set(0, 0, 0); fly = null; wander = null; drag = null;
+  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === k));
+  if (!quiet) { msg(HINTS[k]); clearTimeout(setNav.tm); setNav.tm = setTimeout(() => msg(''), 7000); }
+}
+cv.addEventListener('pointermove', e => {
+  aim(e); hover = true; if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (cfg.nav === 'flotar') {
+    if (drag.b === 2) { const rt = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); vel.addScaledVector(rt, dx * .012); vel.y -= dy * .012; }
+    else { yaw -= dx * .0028; pitch = Math.max(-1.45, Math.min(1.45, pitch - dy * .0028)); }
+  }
+});
+cv.addEventListener('pointerleave', () => { hover = false; });
+cv.addEventListener('pointerdown', e => {
+  audio(); aim(e); hover = true; fly = null; downT = performance.now(); downX = e.clientX; downY = e.clientY;
+  drag = { b: e.button, x: e.clientX, y: e.clientY, moved: 0 };
+  if (cfg.nav !== 'orbitar') try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+});
+addEventListener('pointerup', e => {
+  if (e.button === 0 && performance.now() - downT < 250 && Math.hypot(e.clientX - downX, e.clientY - downY) < 5) touch();
+  drag = null; if (e.pointerType === 'touch') hover = false;
+});
 cv.addEventListener('contextmenu', e => e.preventDefault());
 const _ray = new THREE.Vector3(), caster = new THREE.Raycaster();
 caster.params.Points.threshold = .12; caster.params.Line.threshold = .05;
 const cursorRay = () => _ray.set(mx, my, .5).unproject(camera).sub(camera.position).normalize();
+cv.addEventListener('wheel', e => {
+  fly = null; if (cfg.nav === 'orbitar') return; e.preventDefault();
+  const push = Math.max(-4, Math.min(4, -e.deltaY * .012));
+  if (cfg.nav === 'flotar') { const fw = new THREE.Vector3(); camera.getWorldDirection(fw); vel.addScaledVector(fw, push); }
+  else if (cfg.nav === 'apuntar') vel.addScaledVector(cursorRay(), push * 1.5);
+  else { driftSpeed = Math.max(.2, Math.min(4, driftSpeed * (1 + push * .1))); msg(`deriva · velocidad ${driftSpeed.toFixed(1)}`); clearTimeout(setNav.tm); setNav.tm = setTimeout(() => msg(''), 2500); }
+}, { passive: false });
 let fly = null; // a target and camera position to glide to
 cv.addEventListener('dblclick', e => {
+  if (cfg.nav !== 'orbitar') return;
   aim(e); caster.setFromCamera(new THREE.Vector2(mx, my), camera);
   const hit = caster.intersectObjects(slots.map(x => x.group), true).find(h => h.object.visible && !h.object.isLine);
   if (!hit) return;
   const back = camera.position.clone().sub(hit.point), d = Math.min(back.length(), 5);
   fly = { target: hit.point.clone(), cam: hit.point.clone().add(back.normalize().multiplyScalar(d)) };
 });
-cv.addEventListener('wheel', () => { fly = null; }, { passive: true });
-cv.addEventListener('pointerdown', () => { fly = null; });
+const turnTo = (from, to, k) => from + ((((to - from + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
+function moveCamera(dt, t) {
+  const nav = cfg.nav, orbit = nav === 'orbitar';
+  // keys drift you through in every mode
+  const fw = new THREE.Vector3(); camera.getWorldDirection(fw); const rt = new THREE.Vector3().crossVectors(fw, camera.up).normalize(), want = new THREE.Vector3();
+  if (keys.KeyW || keys.ArrowUp) want.add(fw); if (keys.KeyS || keys.ArrowDown) want.sub(fw);
+  if (keys.KeyD || keys.ArrowRight) want.add(rt); if (keys.KeyA || keys.ArrowLeft) want.sub(rt);
+  if (keys.KeyE) want.y += 1; if (keys.KeyQ) want.y -= 1;
+  want.multiplyScalar(4.5 * dt);
+  // the cave sways by itself: a slow drift of the body, as in water or in a dream
+  const a = cfg.vaiven, sway = new THREE.Vector3(Math.sin(t * .13) * .45, Math.sin(t * .21 + 1) * .3 + Math.sin(t * .6) * .05, Math.cos(t * .17) * .45).multiplyScalar(a);
+  want.add(sway).sub(lastSway); lastSway.copy(sway);
+  camera.position.add(want);
+  if (orbit) {
+    controls.target.add(want);
+    if (fly) { controls.target.lerp(fly.target, .07); camera.position.lerp(fly.cam, .07); if (camera.position.distanceTo(fly.cam) < .02) fly = null; }
+    controls.update(); return;
+  }
+  if (nav === 'flotar') { vel.multiplyScalar(Math.exp(-dt * .5)); camera.position.addScaledVector(vel, dt); }
+  else if (nav === 'apuntar') {
+    if (hover) { const edge = v => Math.sign(v) * Math.max(0, Math.min(1, (Math.abs(v) - .35) / .6)) ** 2; yaw -= edge(mx) * 1.3 * dt; pitch = Math.max(-1.45, Math.min(1.45, pitch + edge(my) * .9 * dt)); }
+    const go = new THREE.Vector3();
+    if (drag && drag.b === 0 && performance.now() - downT > 160) go.add(cursorRay());
+    if (drag && drag.b === 2) go.sub(cursorRay());
+    vel.lerp(go.multiplyScalar(4.5), drag ? .06 : .02); camera.position.addScaledVector(vel, dt);
+  } else { // deriva
+    if ((!wander || camera.position.distanceTo(wander) < 3 || t > wanderT) && emit.body.length) { wander = emit.body[Math.floor(Math.random() * emit.body.length)]; wanderT = t + 30; }
+    if (wander) vel.lerp(wander.clone().sub(camera.position).normalize().multiplyScalar(.8 * driftSpeed), dt * .25);
+    camera.position.addScaledVector(vel, dt);
+    if (vel.lengthSq() > 1e-4) {
+      const v = vel.clone().normalize(), vy = Math.atan2(-v.x, -v.z), vp = Math.asin(Math.max(-1, Math.min(1, v.y)));
+      yaw = turnTo(yaw, vy - (hover ? mx * .9 : 0), dt * .5);
+      pitch += (Math.max(-1.4, Math.min(1.4, vp * .6 + (hover ? my * .7 : 0))) - pitch) * dt * .5;
+    }
+  }
+  camera.rotation.set(pitch, yaw, Math.sin(t * .11) * .025 * a, 'YXZ');
+}
 
 /* ---------- ui ---------- */
 const bLamp = document.getElementById('lLamp'), bSun = document.getElementById('lSun');
@@ -571,26 +660,21 @@ if (q.get('luz') === 'sol') bSun.onclick();
 if (q.get('lectura')) document.querySelector(`[data-m="${q.get('lectura')}"]`)?.onclick();
 if (q.has('sinportada')) start.style.display = 'none';
 if (q.get('cam')) { const c = q.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); setLook(c[3] || 0, c[4] || 0); }
+if (q.get('nav')) cfg.nav = q.get('nav');
+setNav(cfg.nav, true);
 
 /* ---------- loop ---------- */
 const clock = new THREE.Clock(), lampAim = new THREE.Vector3(0, 0, -1);
 function frame() {
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
-  // keys still drift you through, camera and pivot together
-  const fw = new THREE.Vector3(); camera.getWorldDirection(fw); const rt = new THREE.Vector3().crossVectors(fw, camera.up).normalize(), want = new THREE.Vector3();
-  if (keys.KeyW || keys.ArrowUp) want.add(fw); if (keys.KeyS || keys.ArrowDown) want.sub(fw);
-  if (keys.KeyD || keys.ArrowRight) want.add(rt); if (keys.KeyA || keys.ArrowLeft) want.sub(rt);
-  if (keys.KeyE) want.y += 1; if (keys.KeyQ) want.y -= 1;
-  want.multiplyScalar(4.5 * dt); want.y += Math.sin(t * .6) * .002; // and a slow breathing drift, as in a dream
-  camera.position.add(want); controls.target.add(want);
-  if (fly) { controls.target.lerp(fly.target, .07); camera.position.lerp(fly.cam, .07); if (camera.position.distanceTo(fly.cam) < .02) fly = null; }
-  controls.update(); camera.updateMatrixWorld();
+  moveCamera(dt, t); camera.updateMatrixWorld();
   // the lantern points where the cursor is
   lampAim.lerp(cursorRay().clone().transformDirection(camera.matrixWorldInverse), .15);
   lamp.target.position.copy(lampAim);
   updateSound(dt);
   const sunOn = light === 'sun';
-  lamp.intensity += ((sunOn ? 10 : 140 * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
+  lamp.angle = cfg.luz.apertura * Math.PI / 180; lamp.penumbra = cfg.luz.suavidad;
+  lamp.intensity += ((sunOn ? 10 : 140 * cfg.luz.brillo * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
   sun.intensity += ((sunOn ? 320 : 0) - sun.intensity) * .05;
   ambient.intensity += ((sunOn ? .35 : .1) - ambient.intensity) * .05;
   shaftMat.opacity += ((sunOn ? .07 : 0) - shaftMat.opacity) * .05;
