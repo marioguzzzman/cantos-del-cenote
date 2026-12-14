@@ -43,9 +43,9 @@
   <h1>Cantos del cenote · prueba 03</h1>
   <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
   <div class="row"><span>lectura</span><button data-m="full">malla</button><button data-m="frag" class="on">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
-  <div class="hint">W A S D o flechas para avanzar, Q y E para bajar y subir, arrastra o mueve el ratón para mirar. Clic o espacio para tocar la roca. Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
+  <div class="hint">La linterna sigue al ratón. Lleva el cursor hacia un borde para girar la mirada. Mantén el botón izquierdo para avanzar hacia donde apuntas, el derecho para retroceder; la rueda acerca y aleja. Un clic corto toca la roca. Escucha: el agua vive en lo azul, el canto en las estalactitas. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
 </div>
-<div id="start">Entrar al cenote<small>Dos escaneos de diciembre de 2024: Cen1, un techo, y Cen42, una columna. Puedes soltar otros escaneos en cualquier momento para reemplazarlos.</small></div>
+<div id="start">Entrar al cenote<small>Dos escaneos de diciembre de 2024: Cen1, un techo, y Cen42, una columna. Se recorre con el ratón. Mejor con audífonos.</small></div>
 <div id="drop">suelta los escaneos</div>
 <script type="module">
 import * as THREE from 'three';
@@ -193,7 +193,7 @@ function setScan(slot, geo, size, mat = meshMat) {
   const water = new THREE.Mesh(new THREE.CircleGeometry(size * .42, 64), new THREE.MeshStandardMaterial({ color: 0x06292c, roughness: .08, metalness: .5, transparent: true, opacity: .85 }));
   water.rotation.x = -Math.PI / 2; water.position.y = box.min.y + (box.max.y - box.min.y) * .12; s.group.add(water);
   if (s.rot) s.group.rotation.copy(s.rot);
-  scene.add(s.group); applyMode(); buildBridges();
+  scene.add(s.group); applyMode(); buildBridges(); findEmitters(slot, tri, size);
 }
 /* threads between scans: each node of one scan reaches for the nearest node of the other */
 let bridges = null;
@@ -292,50 +292,199 @@ addEventListener('dragover', e => { e.preventDefault(); drop.style.display = 'fl
 addEventListener('dragleave', e => { if (!e.relatedTarget) drop.style.display = 'none'; });
 addEventListener('drop', e => { e.preventDefault(); drop.style.display = 'none'; for (const f of e.dataTransfer.files) loadFile(f); });
 
-/* ---------- sound: struck stone with cave echo ---------- */
-let AC = null, send;
+/* ---------- where the sounds live: the blue of the scans (water) and the stalactites (chant) ---------- */
+const emit = { water: [], chant: [] }; // world positions
+function findEmitters(si, tri, size) {
+  const s = slots[si], p = tri.attributes.position, c = tri.attributes.color;
+  s.group.updateMatrixWorld(true);
+  const toWorld = v => v.clone().applyMatrix4(s.group.matrixWorld);
+  // water: clusters of blue in the photo texture (the turquoise of the cenote water)
+  const cell = size * .1, bins = new Map();
+  for (let i = 0; i < p.count; i += 2) {
+    const r = c.getX(i), g = c.getY(i), b = c.getZ(i);
+    if (!(b > .02 && b > r * 1.4 && b >= g * .95)) continue;
+    const k = `${Math.floor(p.getX(i) / cell)},${Math.floor(p.getY(i) / cell)},${Math.floor(p.getZ(i) / cell)}`;
+    let e = bins.get(k); if (!e) bins.set(k, e = { n: 0, v: new THREE.Vector3() });
+    e.n++; e.v.x += p.getX(i); e.v.y += p.getY(i); e.v.z += p.getZ(i);
+  }
+  const blues = [...bins.values()].sort((x, y) => y.n - x.n), top = blues.length ? blues[0].n : 0;
+  s.water = blues.filter(e => e.n >= Math.max(25, top * .12)).slice(0, 28).map(e => toWorld(e.v.divideScalar(e.n)));
+  // chant: stalactite tips, points that hang well below the ceiling around them
+  s.chant = [];
+  if (si === 0) {
+    const cs = size * .025, low = new Map();
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = `${Math.floor(x / cs)},${Math.floor(z / cs)}`, e = low.get(k);
+      if (!e || y < e.y) low.set(k, { y, x, z });
+    }
+    const tips = [];
+    for (const [k, e] of low) {
+      const [cx, cz] = k.split(',').map(Number), ring = []; let isMin = true;
+      for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+        if (!dx && !dz) continue; const o = low.get(`${cx + dx},${cz + dz}`); if (!o) continue;
+        ring.push(o.y); if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && o.y < e.y) isMin = false;
+      }
+      if (!isMin || ring.length < 36) continue; // skip the ragged rim of the scan
+      ring.sort((a, b) => a - b); const prom = ring[ring.length >> 1] - e.y;
+      if (prom > size * .02) tips.push([prom, new THREE.Vector3(e.x, e.y, e.z)]);
+    }
+    tips.sort((a, b) => b[0] - a[0]);
+    s.chant = tips.slice(0, 18).map(t => toWorld(t[1]));
+  } else { // the column is a stalactite that reached the floor: it sings along its length
+    tri.computeBoundingBox(); const bb = tri.boundingBox, sz = new THREE.Vector3(), ctr = new THREE.Vector3(); bb.getSize(sz); bb.getCenter(ctr);
+    const ax = sz.x >= sz.y && sz.x >= sz.z ? 'x' : sz.y >= sz.z ? 'y' : 'z';
+    for (const f of [-.4, -.2, 0, .2, .4]) { const v = ctr.clone(); v[ax] += sz[ax] * f; s.chant.push(toWorld(v)); }
+  }
+  emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []);
+  showEmitters();
+  console.log(`sonido: escaneo ${si + 1}, ${s.water.length} focos de agua y ${s.chant.length} de canto`);
+}
+let emitMarks = null;
+function showEmitters() { // ?debug=sonido draws the sound sources
+  if (!new URLSearchParams(location.search).has('debug')) return;
+  if (emitMarks) scene.remove(emitMarks); emitMarks = new THREE.Group();
+  const sph = new THREE.SphereGeometry(.25, 10, 8);
+  for (const v of emit.water) { const m = new THREE.Mesh(sph, new THREE.MeshBasicMaterial({ color: 0x33c6ff, fog: false })); m.position.copy(v); emitMarks.add(m); }
+  for (const v of emit.chant) { const m = new THREE.Mesh(sph, new THREE.MeshBasicMaterial({ color: 0xffc040, fog: false })); m.position.copy(v); emitMarks.add(m); }
+  scene.add(emitMarks);
+}
+function nearest(list, from) { let best = Infinity, at = null; for (const v of list) { const d = v.distanceToSquared(from); if (d < best) { best = d; at = v; } } return [Math.sqrt(best), at]; }
+
+/* ---------- sound: a cave that echoes, water near the blue, a chant near the stalactites ---------- */
+let AC = null, send, bed, water, chant, master;
+const noiseBuf = sec => { const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
+const loopNoise = (sec = 4) => { const n = AC.createBufferSource(); n.buffer = noiseBuf(sec); n.loop = true; n.start(); return n; };
+const filt = (type, f, Q = 1) => { const b = AC.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = Q; return b; };
+const gain = v => { const g = AC.createGain(); g.gain.value = v; return g; };
+const lfo = (hz, depth, target) => { const o = AC.createOscillator(), g = gain(depth); o.frequency.value = hz; o.connect(g).connect(target); o.start(AC.currentTime + Math.random() * 4); return o; };
+function voice(wet) { // a placed sound: its own level, a 3D panner, a share in the echo
+  const v = { input: gain(1), synth: gain(1), level: gain(0), pan: new PannerNode(AC, { panningModel: 'HRTF', distanceModel: 'linear', rolloffFactor: 0 }) };
+  v.synth.connect(v.input); v.input.connect(v.level).connect(v.pan); v.pan.connect(master); v.pan.connect(gain(wet)).connect(send);
+  return v;
+}
 function audio() {
-  if (AC) return; AC = new (window.AudioContext || window.webkitAudioContext)();
-  const master = AC.createGain(); master.gain.value = .8; master.connect(AC.destination);
-  const len = AC.sampleRate * 4, ir = AC.createBuffer(2, len, AC.sampleRate);
-  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.8); }
-  const rev = AC.createConvolver(); rev.buffer = ir; const rg = AC.createGain(); rg.gain.value = .55; rev.connect(rg).connect(master);
-  const dl = AC.createDelay(2); dl.delayTime.value = .43; const fb = AC.createGain(); fb.gain.value = .48; const lp = AC.createBiquadFilter(); lp.frequency.value = 2200;
-  dl.connect(lp).connect(fb).connect(dl); lp.connect(master); lp.connect(rev);
-  send = AC.createGain(); send.connect(master); send.connect(dl); send.connect(rev);
-  const nb = AC.createBuffer(1, AC.sampleRate * 3, AC.sampleRate), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-  const ns = AC.createBufferSource(); ns.buffer = nb; ns.loop = true; const nf = AC.createBiquadFilter(); nf.frequency.value = 300; nf.Q.value = 4;
-  const ng = AC.createGain(); ng.gain.value = .05; ns.connect(nf).connect(ng).connect(rev); ns.start();
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  const comp = new DynamicsCompressorNode(AC, { threshold: -14, knee: 10, ratio: 4 }); comp.connect(AC.destination);
+  master = gain(.85); master.connect(comp);
+  // the cave: a long, dark reverb and a few late reflections off far walls
+  const len = AC.sampleRate * 6.5, ir = AC.createBuffer(2, len, AC.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0;
+    for (let i = 0; i < len; i++) { lp += ((Math.random() * 2 - 1) - lp) * (.5 - .42 * i / len); d[i] = lp * Math.pow(1 - i / len, 2.2) * 1.6; } }
+  const rev = AC.createConvolver(); rev.buffer = ir; rev.connect(gain(.75)).connect(master);
+  send = gain(1); send.connect(rev);
+  for (const [t, fbk, pan] of [[.31, .35, -.6], [.57, .3, .5], [1.13, .25, -.1]]) { // echoes
+    const dl = AC.createDelay(2); dl.delayTime.value = t; const fb = gain(fbk), lp = filt('lowpass', 1800), sp = new StereoPannerNode(AC, { pan });
+    send.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(sp).connect(gain(.5)).connect(master); lp.connect(gain(.3)).connect(rev);
+  }
+  // bed: the low breath of the cave and a hush of air, always there
+  bed = gain(1); bed.connect(master); bed.connect(send);
+  loopNoise().connect(filt('lowpass', 110)).connect(gain(.22)).connect(bed);
+  const air = loopNoise(); air.connect(filt('bandpass', 700, .6)).connect(gain(.012)).connect(send);
+  const wind = gain(.02); loopNoise().connect(filt('bandpass', 260, 3)).connect(wind).connect(send); lfo(.07, .018, wind.gain);
+  // water: lapping, a babble of filtered noise, and bubbles
+  water = voice(.35);
+  const lap = gain(.25); loopNoise().connect(filt('lowpass', 420)).connect(lap).connect(water.synth); lfo(.23, .2, lap.gain); lfo(.37, .1, lap.gain);
+  water.bands = [];
+  for (let i = 0; i < 5; i++) { const bp = filt('bandpass', 500 + i * 300, 9); loopNoise().connect(bp).connect(gain(.55)).connect(water.synth); water.bands.push(bp); }
+  // chant: the rubbed-stone harmonics as a slow, breathing choir
+  chant = voice(.9);
+  for (const [f0, amp] of [[146.83, 1], [220, .7], [293.66, .45]]) {
+    const vib = AC.createOscillator(); vib.frequency.value = 4.2 + Math.random(); const vd = gain(f0 * .004); vib.connect(vd); vib.start();
+    for (let n = 1; n <= 6; n++) {
+      const o = AC.createOscillator(); o.frequency.value = f0 * n * (1 + (n > 3 ? .003 * n : 0)); vd.connect(o.frequency);
+      const g = gain(amp * .05 / Math.pow(n, 1.1)); lfo(.03 + Math.random() * .09, amp * .045 / Math.pow(n, 1.1), g.gain);
+      o.connect(g).connect(chant.synth); o.start();
+      // friction: noise pulled through a narrow band at the same partial, as when the hand rubs the stone
+      if (n <= 3) { const fr = gain(.0); loopNoise(2).connect(filt('bandpass', f0 * n, 45)).connect(fr).connect(chant.synth); lfo(.05 + Math.random() * .05, amp * .35, fr.gain); }
+    }
+    const saw = AC.createOscillator(); saw.type = 'sawtooth'; saw.frequency.value = f0; vd.connect(saw.frequency); // a hummed "o"
+    const vo = gain(.0); saw.connect(filt('bandpass', 420, 6)).connect(vo).connect(chant.synth); saw.connect(filt('bandpass', 820, 8)).connect(vo); lfo(.04 + Math.random() * .04, amp * .05, vo.gain); saw.start();
+  }
+  scheduleDrip();
+  for (const [name, v] of [['agua', water], ['canto', chant], ['eco', null]]) recording(name, v); // real recordings, if they are in sonidos/
+}
+async function recording(name, v) {
+  for (const ext of ['mp3', 'wav']) {
+    try {
+      const r = await fetch(`sonidos/${name}.${ext}`); if (!r.ok) continue;
+      const buf = await AC.decodeAudioData(await r.arrayBuffer()), src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
+      if (v) { v.synth.gain.setTargetAtTime(0, AC.currentTime, 1); src.connect(v.input); } else src.connect(gain(.6)).connect(bed);
+      src.start(); console.log(`sonido: sonidos/${name}.${ext}`); return;
+    } catch (e) { /* keep the synthesized voice */ }
+  }
+}
+function scheduleDrip() { // drops falling somewhere in the dark, each one answered by the echo
+  setTimeout(scheduleDrip, 700 + Math.random() * 3200);
+  if (!AC || AC.state !== 'running') return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = gain(0), f = 900 + Math.random() * 1700;
+  const p = new PannerNode(AC, { panningModel: 'HRTF', refDistance: 3, rolloffFactor: 1 });
+  p.positionX.value = camera.position.x + (Math.random() - .5) * 24; p.positionY.value = camera.position.y + 3 + Math.random() * 8; p.positionZ.value = camera.position.z + (Math.random() - .5) * 24;
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 1.9, t + .05);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.09, t + .003); g.gain.exponentialRampToValueAtTime(.0001, t + .09);
+  o.connect(g).connect(p); p.connect(master); p.connect(gain(1.4)).connect(send); o.start(t); o.stop(t + .12);
+}
+function bubble(v, k) {
+  const t = AC.currentTime, o = AC.createOscillator(), g = gain(0), f = 250 + Math.random() * 500;
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.4, t + .04);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.12 * k, t + .005); g.gain.exponentialRampToValueAtTime(.0001, t + .06);
+  o.connect(g).connect(v.pan); o.start(t); o.stop(t + .08);
+}
+const near01 = (d, inner, outer) => { const x = Math.max(0, Math.min(1, (outer - d) / (outer - inner))); return x * x * (3 - 2 * x); };
+const _fw = new THREE.Vector3(), _up = new THREE.Vector3();
+function updateSound(dt) {
+  if (!AC) return; const t = AC.currentTime, L = AC.listener, cp = camera.position;
+  camera.getWorldDirection(_fw); _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  if (L.positionX) { L.positionX.value = cp.x; L.positionY.value = cp.y; L.positionZ.value = cp.z; L.forwardX.value = _fw.x; L.forwardY.value = _fw.y; L.forwardZ.value = _fw.z; L.upX.value = _up.x; L.upY.value = _up.y; L.upZ.value = _up.z; }
+  else { L.setPosition(cp.x, cp.y, cp.z); L.setOrientation(_fw.x, _fw.y, _fw.z, _up.x, _up.y, _up.z); }
+  const place = (v, list, inner, outer, top) => {
+    const [d, at] = nearest(list, cp); if (!at) { v.level.gain.setTargetAtTime(0, t, .5); return 0; }
+    const k = near01(d, inner, outer);
+    v.pan.positionX.setTargetAtTime(at.x, t, .4); v.pan.positionY.setTargetAtTime(at.y, t, .4); v.pan.positionZ.setTargetAtTime(at.z, t, .4);
+    v.level.gain.setTargetAtTime(k * top, t, .6); return k;
+  };
+  const kw = place(water, emit.water, 2, 15, .9), kc = place(chant, emit.chant, 2.5, 17, 1.1);
+  bed.gain.setTargetAtTime(1 - .55 * Math.max(kw, kc), t, 1); // the cave steps back when something sings
+  if (Math.random() < dt * 6) water.bands[Math.floor(Math.random() * water.bands.length)].frequency.setTargetAtTime(350 + Math.random() * 1500, t, .05);
+  if (kw > .2 && Math.random() < dt * 5 * kw) bubble(water, kw);
 }
 function strike(freq, vol = .35) {
   if (!AC) return; const t = AC.currentTime;
   [[1, 1, 2.8], [2.756, .5, 1.4], [5.404, .25, .7], [8.933, .12, .35]].forEach(([r, a, dec]) => {
     for (const det of [1, 1.004]) { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = freq * r * det;
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * a * .5, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dec);
-      o.connect(g).connect(send); o.start(t); o.stop(t + dec + .05); }
+      o.connect(g); g.connect(master); g.connect(send); o.start(t); o.stop(t + dec + .05); }
   });
 }
-const touch = () => strike(160 + Math.max(0, Math.min(1, (camera.position.y + 8) / 14)) * 380);
+// touching the rock: near a stalactite it rings in the chant's own key
+const touch = () => { const [d] = nearest(emit.chant, camera.position); strike(d < 8 ? [146.83, 220, 293.66][Math.floor(Math.random() * 3)] : 160 + Math.max(0, Math.min(1, (camera.position.y + 8) / 14)) * 380); };
 
-/* ---------- navigation: drag or pointer lock to look, keys to drift ---------- */
-let yaw = 0, pitch = 1.15, dragging = false, locked = false, lastX = 0, lastY = 0, moved = 0;
+/* ---------- navigation: the mouse leads. The lantern follows the cursor, the gaze turns toward the edges,
+   holding the left button glides toward where you point, the right button drifts back, the wheel steps. ---------- */
+let yaw = 0, pitch = 1.15, mx = 0, my = 0, hover = false, holdL = false, holdR = false, downT = 0, downX = 0, downY = 0, moved = 0;
 const keys = {};
 addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'Space') { audio(); touch(); e.preventDefault(); } });
 addEventListener('keyup', e => { keys[e.code] = false; });
 const start = document.getElementById('start');
-start.addEventListener('click', () => {
-  audio(); start.style.display = 'none';
-  try { const r = renderer.domElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+start.addEventListener('click', () => { audio(); start.style.display = 'none'; });
+const cv = renderer.domElement, aim = e => { mx = e.clientX / innerWidth * 2 - 1; my = -(e.clientY / innerHeight) * 2 + 1; };
+cv.addEventListener('pointermove', e => { aim(e); hover = true; if (holdL || holdR) moved += Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY), downX = e.clientX, downY = e.clientY; });
+cv.addEventListener('pointerleave', () => { hover = false; });
+document.addEventListener('mouseleave', () => { hover = false; });
+cv.addEventListener('pointerdown', e => {
+  audio(); aim(e); hover = true; downX = e.clientX; downY = e.clientY; moved = 0;
+  if (e.button === 2) holdR = true; else { holdL = true; downT = performance.now(); }
+  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
 });
-document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === renderer.domElement; });
-renderer.domElement.addEventListener('pointerdown', e => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; });
-addEventListener('pointerup', () => { if (dragging && moved < 4) { audio(); touch(); } dragging = false; });
-addEventListener('pointermove', e => {
-  let dx = 0, dy = 0;
-  if (locked) { dx = e.movementX; dy = e.movementY; }
-  else if (dragging) { dx = e.clientX - lastX; dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY; moved += Math.abs(dx) + Math.abs(dy); }
-  yaw -= dx * .0025; pitch = Math.max(-1.45, Math.min(1.45, pitch - dy * .0025));
+addEventListener('pointerup', e => {
+  if (e.button === 2) holdR = false;
+  else if (holdL) { if (performance.now() - downT < 220 && moved < 6) touch(); holdL = false; }
+  if (e.pointerType === 'touch') hover = false;
 });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+const vel = new THREE.Vector3(), _ray = new THREE.Vector3();
+const cursorRay = () => _ray.set(mx, my, .5).unproject(camera).sub(camera.position).normalize();
+cv.addEventListener('wheel', e => { e.preventDefault(); vel.addScaledVector(cursorRay(), Math.max(-6, Math.min(6, -e.deltaY * .02))); }, { passive: false });
 
 /* ---------- ui ---------- */
 const bLamp = document.getElementById('lLamp'), bSun = document.getElementById('lSun');
@@ -352,15 +501,27 @@ if (q.has('sinportada')) start.style.display = 'none';
 if (q.get('cam')) { const c = q.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); yaw = c[3] || 0; pitch = c[4] || 0; }
 
 /* ---------- loop ---------- */
-const clock = new THREE.Clock(), vel = new THREE.Vector3();
+const clock = new THREE.Clock(), lampAim = new THREE.Vector3(0, 0, -1);
 function frame() {
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  camera.updateMatrixWorld();
   const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), r = new THREE.Vector3(-f.z, 0, f.x), want = new THREE.Vector3();
   if (keys.KeyW || keys.ArrowUp) want.add(f); if (keys.KeyS || keys.ArrowDown) want.sub(f);
   if (keys.KeyD || keys.ArrowRight) want.add(r); if (keys.KeyA || keys.ArrowLeft) want.sub(r);
   if (keys.KeyE) want.y += 1; if (keys.KeyQ) want.y -= 1;
+  // mouse: the gaze turns when the cursor nears an edge, slowly, like a head turning in water
+  if (hover) {
+    const edge = v => Math.sign(v) * Math.max(0, Math.min(1, (Math.abs(v) - .35) / .6)) ** 2;
+    yaw -= edge(mx) * 1.3 * dt; pitch = Math.max(-1.45, Math.min(1.45, pitch + edge(my) * .9 * dt));
+  }
+  if (holdL && performance.now() - downT > 160) want.add(cursorRay());
+  if (holdR) want.add(cursorRay().negate());
   vel.lerp(want.multiplyScalar(4.5), .06); camera.position.addScaledVector(vel, dt);
+  // the lantern points where the cursor is
+  lampAim.lerp(cursorRay().clone().transformDirection(camera.matrixWorldInverse), .15);
+  lamp.target.position.copy(lampAim);
+  updateSound(dt);
   // a slow breathing drift, as in a dream
   camera.position.y += Math.sin(t * .6) * .002;
   const sunOn = light === 'sun';
