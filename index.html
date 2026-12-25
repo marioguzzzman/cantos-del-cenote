@@ -488,6 +488,34 @@ function birdCall(k) { // a bird somewhere outside, a few falling or rising note
 }
 const near01 = (d, inner, outer) => { const x = Math.max(0, Math.min(1, (outer - d) / (outer - inner))); return x * x * (3 - 2 * x); };
 const _fw = new THREE.Vector3(), _up = new THREE.Vector3();
+/* ---------- sound zones: each place favours some layers, and they take turns, a few at a time ----------
+   Closed places (rock on many sides) bring silence, the cave's breath and more echo; open places bring the chants and the jungle;
+   near the stalactites, their vibrations; near the blue, the water. Drops fall everywhere and don't take a turn. */
+const ROTATING = ['vibra', 'lenta', 'granos', 'canto', 'cantos', 'selva', 'azul', 'fondo'];
+const act = Object.fromEntries(ROTATING.map(k => [k, 0])), zone = { closed: 0, open: 1, tips: 0, blue: 0, inside: 0 };
+let zoneT = 0, rotT = 0, playing = [], lastLead = '';
+const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[1,1,1],[1,1,-1],[1,-1,1],[1,-1,-1],[-1,1,1],[-1,1,-1],[-1,-1,1],[-1,-1,-1]].map(a => new THREE.Vector3(...a).normalize());
+const affinity = {
+  vibra: () => zone.tips, lenta: () => .5 * zone.tips + .5 * zone.closed, granos: () => zone.tips * (.4 + .6 * zone.closed), canto: () => .6 * zone.tips,
+  cantos: () => zone.open * (.3 + .7 * zone.inside), selva: () => zone.open * (1 - zone.inside), azul: () => zone.blue, fondo: () => zone.closed,
+};
+function measureZone(cp) {
+  const hit = new Set(), dir = new THREE.Vector3(); // in how many of 14 directions is there rock within 9 units
+  for (const v of emit.body) { if (v.distanceToSquared(cp) > 81) continue; dir.subVectors(v, cp).normalize(); let best = -2, bi = 0; DIRS.forEach((u, i) => { const c = u.dot(dir); if (c > best) { best = c; bi = i; } }); hit.add(bi); }
+  zone.closed = hit.size / 14; zone.open = 1 - zone.closed;
+  zone.tips = emit.tips.length ? near01(nearest(emit.tips, cp)[0], 3, 16) : 0;
+  zone.blue = emit.water.length ? near01(nearest(emit.water, cp)[0], 2, 14) : 0;
+  zone.inside = emit.body.length ? near01(nearest(emit.body, cp)[0], 2, 16) : 0;
+}
+function rotate() { // draw at most cfg.capas layers at random, weighted by how well each fits this place
+  const pool = ROTATING.filter(k => cfg[k].on && cfg[k].vol > 0).map(k => [k, .04 + affinity[k]()]); playing = [];
+  for (let i = 0; i < cfg.capas && pool.length; i++) {
+    let r = Math.random() * pool.reduce((a, b) => a + b[1], 0), j = 0;
+    while (j < pool.length - 1 && (r -= pool[j][1]) > 0) j++;
+    playing.push(pool.splice(j, 1)[0][0]);
+  }
+  const now = document.getElementById('sNow'); if (now) now.textContent = 'sonando: gotas' + playing.map(k => ', ' + SOUNDS.find(x => x[0] === k)[1]).join('');
+}
 function updateSound(dt) {
   if (!AC) return; const t = AC.currentTime, L = AC.listener, cp = camera.position;
   camera.getWorldDirection(_fw); _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
@@ -499,7 +527,13 @@ function updateSound(dt) {
     v.pan.positionX.setTargetAtTime(at.x, t, .4); v.pan.positionY.setTargetAtTime(at.y, t, .4); v.pan.positionZ.setTargetAtTime(at.z, t, .4);
     v.level.gain.setTargetAtTime(k * top, t, .6); return k;
   };
-  const on = k => cfg[k].on ? cfg[k].vol : 0;
+  if (t > zoneT) { measureZone(cp); zoneT = t + .5;
+    const lead = ROTATING.filter(k => cfg[k].on).sort((a, b) => affinity[b]() - affinity[a]())[0] || '';
+    if (lead !== lastLead && affinity[lead] && affinity[lead]() > .5 && !playing.includes(lead)) rotT = Math.min(rotT, t + 3); // a new place: change soon
+    lastLead = lead; }
+  if (t > rotT) { rotate(); rotT = t + cfg.rotacion * (.7 + .6 * Math.random()); }
+  for (const k of ROTATING) act[k] += ((playing.includes(k) ? 1 : 0) - act[k]) * Math.min(1, dt / 4); // four-second fades
+  const on = k => cfg[k].on ? cfg[k].vol * (k in act ? act[k] : 1) : 0;
   master.gain.setTargetAtTime(.85 * cfg.volumen, t, .1);
   const kw = place(water, emit.water, 2, 14, .8 * on('azul')), kc = place(chant, emit.chant, 2.5, 16, .75 * on('canto'));
   // each vibration voice sits at one of the three nearest stalactites, so walking among them mixes the cuts
@@ -509,16 +543,16 @@ function updateSound(dt) {
     v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, .6); });
   place(lenta, emit.tips, 3, 24, .8 * on('lenta'));
   const kg = place(granos, emit.tips, 2, 12, on('granos'));
-  if (cfg.granos.on && kg > .02) for (let n = 0, m = cfg.granos.cantidad * dt * kg; n < 4 && Math.random() < m - n; n++) grain(granos, 1);
+  if (cfg.granos.on && kg > .02) for (let n = 0, m = cfg.granos.cantidad * dt * kg * act.granos; n < 4 && Math.random() < m - n; n++) grain(granos, 1);
   place(cantos, emit.column, 3, 20, on('cantos'));
   bed.gain.setTargetAtTime(on('fondo'), t, .5);
   // far from the rock: the jungle. Inside: silence, drops, echo
   const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
   jungle.gain.setTargetAtTime(.9 * (1 - inside) * on('selva'), t, 1.2); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, 1.2);
-  send.gain.setTargetAtTime((.5 + .9 * inside) * cfg.eco, t, .5);
-  if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside)) birdCall((1 - inside) * cfg.selva.vol);
+  send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, .8); // closed places echo more
+  if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside) * act.selva) birdCall((1 - inside) * cfg.selva.vol);
   if (cfg.gotas.on && Math.random() < dt * cfg.gotas.cantidad / 60 * (.3 + .7 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), (.4 + .6 * inside) * cfg.gotas.vol);
-  if (cfg.azul.on && kw > .05 && Math.random() < dt * cfg.azul.cantidad / 60 * kw) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, (.6 + .6 * kw) * cfg.azul.vol); }
+  if (cfg.azul.on && kw > .05 && Math.random() < dt * cfg.azul.cantidad / 60 * kw * act.azul) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, (.6 + .6 * kw) * cfg.azul.vol); }
 }
 function strike(freq, vol = .35) {
   if (!AC) return; const t = AC.currentTime;
@@ -552,7 +586,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, volumen: 1, eco: 1 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, color: 0 }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -566,7 +600,8 @@ function renderPanel() {
   let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
     <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
-    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}</div>`;
+    <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'movimiento', 0, 4, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div>
+    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
   for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : (k === 'granos' ? slider(k + '.cantidad', 'por segundo', 0, 40, 1) : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1))}</div>`;
   h += `<div class="note">Se guarda en este navegador. Para que sea la configuración de todos, copia y pega el texto en sonidos/config.json del repositorio.</div>
     <button id="sCopy">copiar configuración</button><button id="sReset">restablecer</button><div class="note" id="sOut"></div>`;
@@ -717,6 +752,7 @@ if (q.get('nav')) cfg.nav = q.get('nav');
 setNav(cfg.nav, true);
 
 /* ---------- loop ---------- */
+const SUN_WARM = new THREE.Color(0xfff1d6), SHAFT_WARM = new THREE.Color(0xfff0cc), SUN_COOL = new THREE.Color(0xcfe4ff); let sunDrift = 0;
 const clock = new THREE.Clock(), lampAim = new THREE.Vector3(0, 0, -1);
 function frame() {
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
@@ -728,10 +764,15 @@ function frame() {
   const sunOn = light === 'sun';
   lamp.angle = cfg.luz.apertura * Math.PI / 180; lamp.penumbra = cfg.luz.suavidad;
   lamp.intensity += ((sunOn ? 10 : 140 * cfg.luz.brillo * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
-  sun.intensity += ((sunOn ? 320 : 0) - sun.intensity) * .05;
-  ambient.intensity += ((sunOn ? .35 : .1) - ambient.intensity) * .05;
-  shaftMat.opacity += ((sunOn ? .07 : 0) - shaftMat.opacity) * .05;
-  shaft.position.x = slots[0].pos.x + Math.sin(t * .05) * 1.5; sun.position.x = shaft.position.x;
+  const S = cfg.sol, ap = S.apertura * Math.PI / 180, wide = Math.tan(ap) / Math.tan(.22);
+  sun.angle = ap; sun.color.lerpColors(SUN_WARM, SUN_COOL, S.color); shaftMat.color.lerpColors(SHAFT_WARM, SUN_COOL, S.color);
+  sun.intensity += ((sunOn ? 320 * S.brillo : 0) - sun.intensity) * .05;
+  ambient.intensity += ((sunOn ? .35 * S.ambiente : .1) - ambient.intensity) * .05;
+  shaftMat.opacity += ((sunOn ? .07 * S.haz : 0) - shaftMat.opacity) * .05;
+  shaft.scale.set(wide, 1, wide);
+  sunDrift += dt * S.movimiento; // the mouth of the cenote lets the light wander
+  shaft.position.x = slots[0].pos.x + Math.sin(sunDrift * .05) * 1.5; shaft.position.z = slots[0].pos.z + Math.cos(sunDrift * .037) * 1.2;
+  sun.position.x = shaft.position.x; sun.position.z = shaft.position.z;
   scene.fog.density = sunOn ? .012 : .02;
   for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 : .12) - m.emissiveIntensity) * .05;
   if (bridges) bridges.material.opacity = .3 + .2 * Math.sin(t * .45);
