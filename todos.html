@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cantos del cenote · todos los modelos</title>
+<meta name="claude:search" content="Un espacio 3D navegable en primera persona con dos escaneos fotogramétricos reales de un cenote de Tulum (un techo y una columna) flotando en la oscuridad. El visitante gira, desplaza y acerca la escena con el ratón como en un programa 3D, ilumina con una linterna que sigue al cursor o con un haz de sol cenital, cambia entre cuatro modos de navegación (orbitar, flotar, apuntar, deriva), y ajusta la linterna y las capas de sonido (gotas, agua, canto, selva) en un panel, y cambia la lectura de los escaneos entre malla completa, fragmentos, puntos y red. Prueba de arte web inmersiva, tipo exploración onírica de cenotes.">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  #ui {
+    position: fixed; left: 18px; bottom: 16px; color: #b9b2a3; max-width: 560px;
+    font: 13px/1.5 Georgia, "Times New Roman", serif; user-select: none;
+  }
+  #ui h1 { font-size: 15px; font-weight: normal; font-style: italic; color: #d8d0bf; margin: 0 0 6px; }
+  .row { margin: 4px 0; }
+  .row span { display: inline-block; width: 64px; opacity: .7; }
+  button {
+    background: rgba(0,0,0,.35); border: 1px solid #5d574c; color: #b9b2a3; font: inherit;
+    padding: 3px 9px; margin: 0 4px 0 0; cursor: pointer; border-radius: 2px;
+  }
+  button.on { border-color: #d8d0bf; color: #fff4dc; }
+  .hint { opacity: .6; margin-top: 6px; }
+  #start {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
+    color: #d8d0bf; font: italic 20px Georgia, serif; background: rgba(0,0,0,.55); cursor: pointer; text-align: center;
+  }
+  #start small { font-size: 13px; font-style: normal; opacity: .7; margin-top: 10px; max-width: 420px; line-height: 1.5; }
+  #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #d8d0bf;
+    font: italic 20px Georgia, serif; background: rgba(0,0,0,.6); pointer-events: none; }
+  #snd { position: fixed; top: 14px; right: 16px; max-height: calc(100vh - 28px); overflow-y: auto; color: #b9b2a3; font: 13px/1.5 Georgia, "Times New Roman", serif; background: rgba(8,7,6,.86);
+    border: 1px solid #3c372f; border-radius: 3px; padding: 6px 12px; max-width: 300px; user-select: none; }
+  #snd summary { cursor: pointer; color: #d8d0bf; font-style: italic; }
+  #snd .s { margin: 8px 0; } #snd label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  #snd .r { display: grid; grid-template-columns: 64px 1fr 34px; gap: 6px; align-items: center; opacity: .85; font-size: 12px; }
+  #snd input[type=range] { width: 100%; accent-color: #d8d0bf; } #snd .v { text-align: right; opacity: .7; }
+  #snd .hd { color: #d8d0bf; font-style: italic; margin: 10px 0 2px; border-top: 1px solid #3c372f; padding-top: 6px; }
+  #snd .s button { margin: 2px 2px 2px 0; padding: 2px 7px; }
+  #snd .note { font-size: 11px; opacity: .6; margin: 6px 0; } #snd .off .r { opacity: .35; }
+  #msg { position: fixed; top: 16px; left: 18px; color: #d8d0bf; font: italic 13px Georgia, serif; opacity: .8; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="msg"></div>
+<details id="snd"><summary>ajustes</summary><div id="sndBody"></div></details>
+<div id="ui">
+  <h1>Cantos del cenote · todos los modelos</h1>
+  <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
+  <div class="row"><span>lectura</span><button data-m="full">malla</button><button data-m="frag" class="on">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
+  <div class="hint">Teclas 1 a 4 para cambiar la navegación: orbitar, flotar, apuntar, deriva. Un clic corto toca la roca, y la linterna sigue al ratón. La navegación, la linterna y el sonido se ajustan en el panel «ajustes», arriba a la derecha. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
+</div>
+<div id="start">Entrar al cenote<small>Todos los modelos de fotogrametría del cenote juntos, a su tamaño real, flotando alrededor tuyo. Se recorre con el ratón. Mejor con audífonos.</small></div>
+<div id="drop">suelta los escaneos</div>
+<script type="module">
+import * as THREE from 'three';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const msg = t => { document.getElementById('msg').textContent = t; };
+
+/* ---------- renderer, scene, camera ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.016);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 900);
+camera.position.set(0, 0, 0); // start in the middle of the shell of fragments
+scene.add(camera);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+/* ---------- light ---------- */
+const ambient = new THREE.AmbientLight(0x404858, 0.04); scene.add(ambient);
+const lamp = new THREE.SpotLight(0xfff3e6, 120, 60, 0.6, 0.6, 1.2);
+camera.add(lamp); lamp.position.set(0.2, -0.2, 0); camera.add(lamp.target); lamp.target.position.set(0, 0, -1);
+const sun = new THREE.SpotLight(0xfff1d6, 0, 80, 0.22, 0.55, 0.6);
+sun.position.set(0, 90, 0); sun.distance = 220; scene.add(sun); scene.add(sun.target);
+const shaftMat = new THREE.MeshBasicMaterial({ color: 0xfff0cc, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 6.5, 46, 40, 1, true), shaftMat);
+scene.add(shaft);
+
+/* ---------- noise ---------- */
+function h3(x, y, z) { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); }
+function vn(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+  const L = (a, b, t) => a + (b - a) * t;
+  return L(L(L(h3(xi, yi, zi), h3(xi + 1, yi, zi), u), L(h3(xi, yi + 1, zi), h3(xi + 1, yi + 1, zi), u), v),
+           L(L(h3(xi, yi, zi + 1), h3(xi + 1, yi, zi + 1), u), L(h3(xi, yi + 1, zi + 1), h3(xi + 1, yi + 1, zi + 1), u), v), w);
+}
+const fbm = (x, y, z) => vn(x, y, z) * .55 + vn(x * 2.1, y * 2.1, z * 2.1) * .28 + vn(x * 4.3, y * 4.3, z * 4.3) * .17;
+
+/* ---------- placeholder chamber (stands in for a scan) ---------- */
+function makeChamber(seed, R) {
+  let g = new THREE.IcosahedronGeometry(R, 24).toNonIndexed();
+  const p = g.attributes.position, col = new Float32Array(p.count * 3), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i); const n = v.clone().normalize();
+    const d = fbm(n.x * 2.2 + seed, n.y * 2.2, n.z * 2.2) * R * .45;
+    v.addScaledVector(n, -d); v.y *= .62; if (v.y < -R * .42) v.y = -R * .42 - fbm(v.x * .3, seed, v.z * .3) * .6;
+    p.setXYZ(i, v.x, v.y, v.z);
+    const k = .35 + .55 * fbm(v.x * .25, v.y * .9, v.z * .25 + seed) + (v.y / R) * .15;
+    col[i * 3] = .86 * k; col[i * 3 + 1] = .78 * k; col[i * 3 + 2] = .62 * k;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const parts = [g];
+  for (let i = 0; i < 70; i++) { // stalactites from the ceiling
+    const a = h3(i, seed, 1) * 6.283, r = Math.sqrt(h3(i, seed, 2)) * R * .62, len = 1 + h3(i, seed, 3) * R * .3;
+    const c = new THREE.ConeGeometry(.12 + h3(i, seed, 4) * .35, len, 7).toNonIndexed();
+    c.rotateX(Math.PI); c.translate(Math.cos(a) * r, R * .5 - len / 2 - fbm(Math.cos(a) * r * .2, 0, Math.sin(a) * r * .2) * R * .2, Math.sin(a) * r);
+    const cc = new Float32Array(c.attributes.position.count * 3).fill(.62);
+    for (let j = 0; j < cc.length; j += 3) { cc[j] = .72; cc[j + 1] = .66; }
+    c.setAttribute('color', new THREE.BufferAttribute(cc, 3)); c.deleteAttribute('uv'); parts.push(c);
+  }
+  g.deleteAttribute('uv');
+  g = mergeGeometries(parts); g.computeVertexNormals();
+  return g;
+}
+
+/* ---------- the three readings of a scan ---------- */
+const meshMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92, metalness: 0, side: THREE.DoubleSide });
+function fragmentGeo(g, seed) { // keep triangles in clusters, so the scan reads in pieces
+  const p = g.attributes.position, c = g.attributes.color, uv = g.attributes.uv, nm = g.attributes.normal, keep = [];
+  for (let t = 0; t < p.count; t += 3) {
+    const x = (p.getX(t) + p.getX(t + 1) + p.getX(t + 2)) / 3, y = (p.getY(t) + p.getY(t + 1) + p.getY(t + 2)) / 3, z = (p.getZ(t) + p.getZ(t + 1) + p.getZ(t + 2)) / 3;
+    if (fbm(x * .35 + seed, y * .35, z * .35) > .47) keep.push(t);
+  }
+  const np = new Float32Array(keep.length * 9), nc = new Float32Array(keep.length * 9);
+  const nu = uv ? new Float32Array(keep.length * 6) : null, nn = nm ? new Float32Array(keep.length * 9) : null;
+  keep.forEach((t, k) => { for (let j = 0; j < 9; j++) { np[k * 9 + j] = p.array[t * 3 + j]; nc[k * 9 + j] = c ? c.array[t * 3 + j] : .7; } if (nu) for (let j = 0; j < 6; j++) nu[k * 6 + j] = uv.array[t * 2 + j]; if (nn) for (let j = 0; j < 9; j++) nn[k * 9 + j] = nm.array[t * 3 + j]; });
+  const f = new THREE.BufferGeometry(); f.setAttribute('position', new THREE.BufferAttribute(np, 3)); f.setAttribute('color', new THREE.BufferAttribute(nc, 3)); if (nu) f.setAttribute('uv', new THREE.BufferAttribute(nu, 2)); if (nn) f.setAttribute('normal', new THREE.BufferAttribute(nn, 3)); else f.computeVertexNormals();
+  return f;
+}
+function pointsObj(g) {
+  const p = g.attributes.position, c = g.attributes.color, step = Math.max(1, Math.floor(p.count / 160000));
+  const np = [], nc = [];
+  for (let i = 0; i < p.count; i += step) { np.push(p.getX(i), p.getY(i), p.getZ(i)); if (c) nc.push(c.getX(i), c.getY(i), c.getZ(i)); else nc.push(.8, .75, .65); }
+  if (p.count % 3 === 0 && p.count < 400000) { // a light scan: scatter extra points inside each triangle, so the dust has body
+    const extra = Math.ceil((MANY ? 12000 : 200000) / (p.count / 3));
+    for (let t = 0; t < p.count; t += 3) for (let e = 0; e < extra; e++) {
+      let u = h3(t, e, 1), v = h3(e, t, 2); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
+      for (let k = 0; k < 3; k++) np.push(p.getComponent(t, k) * w + p.getComponent(t + 1, k) * u + p.getComponent(t + 2, k) * v);
+      for (let k = 0; k < 3; k++) nc.push(c ? c.getComponent(t, k) * w + c.getComponent(t + 1, k) * u + c.getComponent(t + 2, k) * v : .78);
+    }
+  }
+  const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(np, 3)); pg.setAttribute('color', new THREE.Float32BufferAttribute(nc, 3));
+  return new THREE.Points(pg, new THREE.PointsMaterial({ size: .035, vertexColors: true, transparent: true, opacity: .85, depthWrite: false }));
+}
+function netObj(g, size) { // sparse vertices joined to near neighbours: the scan as a constellation
+  const p = g.attributes.position, N = MANY ? 900 : 2600, pts = [];
+  for (let i = 0; i < N; i++) { const k = Math.floor(h3(i, 7, 3) * p.count); pts.push(new THREE.Vector3().fromBufferAttribute(p, k)); }
+  const r = size * .09, cell = new Map(), key = v => `${Math.floor(v.x / r)},${Math.floor(v.y / r)},${Math.floor(v.z / r)}`;
+  pts.forEach((v, i) => { const k = key(v); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(i); });
+  const seg = [];
+  pts.forEach((v, i) => {
+    let links = 0; const cx = Math.floor(v.x / r), cy = Math.floor(v.y / r), cz = Math.floor(v.z / r);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const j of cell.get(`${cx + dx},${cy + dy},${cz + dz}`) || []) {
+        if (j <= i || links >= 3) continue; if (v.distanceTo(pts[j]) < r) { seg.push(v.x, v.y, v.z, pts[j].x, pts[j].y, pts[j].z); links++; }
+      }
+    }
+  });
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+  const grp = new THREE.Group();
+  grp.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xf0e2c0, transparent: true, opacity: .35, blending: THREE.AdditiveBlending, depthWrite: false })));
+  const ng = new THREE.BufferGeometry().setFromPoints(pts);
+  grp.add(new THREE.Points(ng, new THREE.PointsMaterial({ color: 0xfff4d8, size: .09, transparent: true, opacity: .9, depthWrite: false })));
+  return grp;
+}
+
+/* ---------- slots: two scans floating apart in the dark ---------- */
+/* all the models: each keeps its real size (times SCALE) and floats on a loose shell around the centre, turned at random,
+   so there is no up or down. Their neighbours overlap a little, and threads of light join each one to the nearest two. */
+const SCALE = 6, CENTER = new THREE.Vector3(0, 0, 0), slots = [];
+let MANY = true;
+function layout(names) {
+  const n = names.length, R = 6 * Math.sqrt(n) + 10, golden = Math.PI * (3 - Math.sqrt(5));
+  names.forEach((name, i) => {
+    const y = 1 - (i + .5) / n * 2, r = Math.sqrt(1 - y * y), th = golden * i, jit = .75 + h3(i, 3, 9) * .5;
+    slots.push({ name, kind: /columna/.test(name) ? 'columna' : /techo/.test(name) ? 'techo' : 'otro',
+      pos: new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r).multiplyScalar(R * jit),
+      rot: new THREE.Euler(h3(i, 1, 1) * 6.283, h3(i, 2, 2) * 6.283, h3(i, 3, 3) * 6.283), group: new THREE.Group(), seed: 1.3 + i * .37 });
+  });
+}
+let mode = 'frag';
+function setScan(slot, geo, size, mat = meshMat) {
+  const s = slots[slot]; scene.remove(s.group); s.group = new THREE.Group(); s.group.position.copy(s.pos); s.size = size;
+  if (!geo.attributes.color) { const c = new Float32Array(geo.attributes.position.count * 3).fill(.75); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const tri = geo.index ? geo.toNonIndexed() : geo, isMesh = !s._pointCloud;
+  s.views = {
+    full: isMesh ? new THREE.Mesh(tri, mat) : pointsObj(tri),
+    frag: isMesh ? new THREE.Mesh(fragmentGeo(tri, s.seed), mat) : pointsObj(tri),
+    points: pointsObj(tri),
+    net: netObj(tri, size),
+  };
+  for (const k in s.views) { s.views[k].visible = false; s.group.add(s.views[k]); }
+  // water at the bottom of each chamber
+  const box = new THREE.Box3().setFromBufferAttribute(tri.attributes.position);
+  if (!MANY) { const water = new THREE.Mesh(new THREE.CircleGeometry(size * .42, 64), new THREE.MeshStandardMaterial({ color: 0x06292c, roughness: .08, metalness: .5, transparent: true, opacity: .85 }));
+  water.rotation.x = -Math.PI / 2; water.position.y = box.min.y + (box.max.y - box.min.y) * .12; s.group.add(water); }
+  if (s.rot) s.group.rotation.copy(s.rot);
+  scene.add(s.group); applyMode(); findEmitters(slot, tri, size);
+}
+/* threads between scans: each node of one scan reaches for the nearest node of the other */
+let bridges = null;
+function buildBridges() {
+  if (bridges) { scene.remove(bridges); bridges.geometry.dispose(); bridges = null; }
+  const ready = slots.filter(x => x.views), seg = [], col = [], done = new Set();
+  const world = s => { if (s._w) return s._w; s.group.updateMatrixWorld(true); const pa = s.views.net.children[1].geometry.attributes.position, out = [];
+    for (let i = 0; i < pa.count; i += 2) out.push(new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(s.group.matrixWorld)); return (s._w = out); };
+  for (const a of ready) {
+    const near = ready.filter(b => b !== a).sort((x, y) => x.pos.distanceTo(a.pos) - y.pos.distanceTo(a.pos)).slice(0, 2);
+    for (const b of near) {
+      const key = [a.name, b.name].sort().join('|'); if (done.has(key)) continue; done.add(key);
+      const A = world(a), B = world(b), pairs = [];
+      for (const p of A) { let best = Infinity, q = null; for (const r of B) { const d = p.distanceToSquared(r); if (d < best) { best = d; q = r; } } pairs.push([best, p, q]); }
+      pairs.sort((x, y) => x[0] - y[0]);
+      pairs.slice(0, 60).forEach(([d, p, q], i) => { seg.push(p.x, p.y, p.z, q.x, q.y, q.z); const k = 1 - i / 60; col.push(k, k * .93, k * .8, k * .5, k * .9, k * .95); });
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  bridges = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false }));
+  scene.add(bridges);
+}
+function applyMode() {
+  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = (k === mode) || (k === 'net' && mode === 'frag');
+}
+// no generated stand-in caves here: only the real scans appear, so nothing can be mistaken for them
+sun.target.position.copy(CENTER); shaft.position.set(CENTER.x, 18, CENTER.z);
+
+/* ---------- loading real scans ---------- */
+function normalize(geo) {
+  geo.computeBoundingBox(); const b = geo.boundingBox, c = new THREE.Vector3(), sz = new THREE.Vector3();
+  b.getCenter(c); b.getSize(sz); geo.translate(-c.x, -c.y, -c.z);
+  const k = MANY ? SCALE : 24 / Math.max(sz.x, sz.y, sz.z); geo.scale(k, k, k); geo.userData.size = Math.max(sz.x, sz.y, sz.z) * k;
+  if (geo.attributes.color) { // some scanners store 0..255 colours
+    const a = geo.attributes.color.array; let mx = 0; for (let i = 0; i < a.length; i += 97) mx = Math.max(mx, a[i]); if (mx > 1.5) for (let i = 0; i < a.length; i++) a[i] /= 255;
+  }
+  return geo;
+}
+const scanMats = new Set(); let lastMat = null; // the scan's own textured material, if it had one
+function sampleTexture(g, tex) { // paint each vertex with the photo under it, so points and net carry the rock's colour
+  const img = tex.image, cv = document.createElement('canvas'), W = cv.width = Math.min(img.width, 1024), H = cv.height = Math.min(img.height, 1024);
+  const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, W, H); const d = cx.getImageData(0, 0, W, H).data;
+  const uv = g.attributes.uv, col = new Float32Array(uv.count * 3);
+  for (let i = 0; i < uv.count; i++) {
+    let u = uv.getX(i) % 1, v = uv.getY(i) % 1; if (u < 0) u += 1; if (v < 0) v += 1; if (!tex.flipY) v = v; else v = 1 - v;
+    const k = (Math.floor(v * (H - 1)) * W + Math.floor(u * (W - 1))) * 4;
+    col[i * 3] = Math.pow(d[k] / 255, 2.2); col[i * 3 + 1] = Math.pow(d[k + 1] / 255, 2.2); col[i * 3 + 2] = Math.pow(d[k + 2] / 255, 2.2);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
+function geoFromObject(obj) {
+  const list = []; obj.updateMatrixWorld(true); lastMat = null;
+  obj.traverse(o => { if (o.isMesh || o.isPoints) { let g = o.geometry.clone().applyMatrix4(o.matrixWorld); if (g.index && !g.attributes.normal && o.isMesh) g.computeVertexNormals(); g = g.index ? g.toNonIndexed() : g;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (m && m.map && g.attributes.uv && !g.attributes.color) { try { sampleTexture(g, m.map); } catch (e) { console.warn(e); } }
+    if (m && m.map && !lastMat) { lastMat = m; m.side = THREE.DoubleSide; m.roughness = .85; m.emissive = new THREE.Color(0xffffff); m.emissiveMap = m.map; m.emissiveIntensity = .12; scanMats.add(m); m.metalness = 0; m.aoMap = null; m.vertexColors = false; m.needsUpdate = true; }
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(.75), 3));
+    if (g.attributes.color.itemSize === 4) { const a = g.attributes.color.array, n = new Float32Array(a.length / 4 * 3); for (let i = 0, j = 0; i < a.length; i += 4, j += 3) { n[j] = a[i]; n[j + 1] = a[i + 1]; n[j + 2] = a[i + 2]; } g.setAttribute('color', new THREE.BufferAttribute(n, 3)); }
+    list.push(g); } });
+  return list.length === 1 ? list[0] : mergeGeometries(list);
+}
+let nextSlot = 0;
+async function loadFile(f) {
+  const ext = f.name.split('.').pop().toLowerCase(), slot = nextSlot++ % 2;
+  msg(`cargando ${f.name}...`);
+  try {
+    const buf = await f.arrayBuffer(); let geo;
+    if (ext === 'ply') geo = new PLYLoader().parse(buf);
+    else if (ext === 'stl') geo = new STLLoader().parse(buf);
+    else if (ext === 'obj') geo = geoFromObject(new OBJLoader().parse(new TextDecoder().decode(buf)));
+    else if (ext === 'glb' || ext === 'gltf') geo = geoFromObject((await new GLTFLoader().parseAsync(buf, '')).scene);
+    else { msg(`formato no reconocido: ${f.name}`); return; }
+    slots[slot]._pointCloud = ext === 'ply' && !geo.index; // a PLY without faces is a point cloud
+    setScan(slot, normalize(geo), 24, lastMat || meshMat);
+    msg(`${f.name} en la cámara ${slot + 1}`);
+  } catch (e) { msg(`no se pudo leer ${f.name}`); console.error(e); }
+}
+async function loadURL(url, slot, label) {
+  try {
+    // the page may not fetch data: URIs, so the geometry buffer is unpacked here and handed to the loader as an in-memory GLB
+    msg(`subiendo ${label}...`);
+    const res = await fetch(url); if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    const json = JSON.parse(await res.text()), uri = json.buffers[0].uri, bin = Uint8Array.from(atob(uri.slice(uri.indexOf(',') + 1)), ch => ch.charCodeAt(0));
+    delete json.buffers[0].uri;
+    const jb = new TextEncoder().encode(JSON.stringify(json)), jl = Math.ceil(jb.length / 4) * 4, bl = Math.ceil(bin.length / 4) * 4;
+    const glb = new Uint8Array(12 + 8 + jl + 8 + bl), dv = new DataView(glb.buffer);
+    dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.length, true);
+    dv.setUint32(12, jl, true); dv.setUint32(16, 0x4E4F534A, true); glb.fill(0x20, 20, 20 + jl); glb.set(jb, 20);
+    dv.setUint32(20 + jl, bl, true); dv.setUint32(24 + jl, 0x004E4942, true); glb.set(bin, 28 + jl);
+    const gltf = await new GLTFLoader().parseAsync(glb.buffer, url.slice(0, url.lastIndexOf('/') + 1));
+    const geo = normalize(geoFromObject(gltf.scene)); setScan(slot, geo, geo.userData.size, lastMat || meshMat);
+    return true;
+  } catch (e) { console.error(e); msg(`no se pudo cargar ${label}: ${e.message || e}`); return false; }
+}
+if (location.protocol === 'file:') msg('Abierto con doble clic, el navegador no deja leer los escaneos. Ábrelo desde un servidor: en esta carpeta, python3 -m http.server, y entra a http://localhost:8000');
+else fetch('modelos/lista.json').then(r => r.json()).then(async names => { // load them three at a time, then thread them together
+  layout(names); let next = 0, done = 0;
+  const worker = async () => { while (next < names.length) { const i = next++; await loadURL(`modelos/${names[i]}.gltf.json`, i, names[i]); msg(`cargando modelos ${++done} de ${names.length}`); } };
+  await Promise.all([worker(), worker(), worker()]);
+  buildBridges(); msg(`${names.length} modelos`); setTimeout(() => msg(''), 5000);
+}).catch(e => msg('no se pudo leer modelos/lista.json'));
+const drop = document.getElementById('drop');
+addEventListener('dragover', e => { e.preventDefault(); drop.style.display = 'flex'; });
+addEventListener('dragleave', e => { if (!e.relatedTarget) drop.style.display = 'none'; });
+addEventListener('drop', e => { e.preventDefault(); drop.style.display = 'none'; for (const f of e.dataTransfer.files) loadFile(f); });
+
+/* ---------- where the sounds live: the blue of the scans (water) and the stalactites (chant) ---------- */
+const emit = { water: [], chant: [], body: [], tips: [], column: [] }; // world positions
+function findEmitters(si, tri, size) {
+  const s = slots[si], p = tri.attributes.position, c = tri.attributes.color;
+  s.group.updateMatrixWorld(true);
+  const toWorld = v => v.clone().applyMatrix4(s.group.matrixWorld);
+  // water: clusters of blue in the photo texture (the turquoise of the cenote water)
+  const cell = size * .1, bins = new Map();
+  for (let i = 0; i < p.count; i += 2) {
+    const r = c.getX(i), g = c.getY(i), b = c.getZ(i);
+    if (!(b > .02 && b > r * 1.4 && b >= g * .95)) continue;
+    const k = `${Math.floor(p.getX(i) / cell)},${Math.floor(p.getY(i) / cell)},${Math.floor(p.getZ(i) / cell)}`;
+    let e = bins.get(k); if (!e) bins.set(k, e = { n: 0, v: new THREE.Vector3() });
+    e.n++; e.v.x += p.getX(i); e.v.y += p.getY(i); e.v.z += p.getZ(i);
+  }
+  const blues = [...bins.values()].sort((x, y) => y.n - x.n), top = blues.length ? blues[0].n : 0;
+  s.water = blues.filter(e => e.n >= Math.max(25, top * .12)).slice(0, 28).map(e => toWorld(e.v.divideScalar(e.n)));
+  // chant: stalactite tips, points that hang well below the ceiling around them
+  s.chant = [];
+  if (s.kind === 'techo') {
+    const cs = size * .025, low = new Map();
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = `${Math.floor(x / cs)},${Math.floor(z / cs)}`, e = low.get(k);
+      if (!e || y < e.y) low.set(k, { y, x, z });
+    }
+    const tips = [];
+    for (const [k, e] of low) {
+      const [cx, cz] = k.split(',').map(Number), ring = []; let isMin = true;
+      for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+        if (!dx && !dz) continue; const o = low.get(`${cx + dx},${cz + dz}`); if (!o) continue;
+        ring.push(o.y); if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && o.y < e.y) isMin = false;
+      }
+      if (!isMin || ring.length < 36) continue; // skip the ragged rim of the scan
+      ring.sort((a, b) => a - b); const prom = ring[ring.length >> 1] - e.y;
+      if (prom > size * .02) tips.push([prom, new THREE.Vector3(e.x, e.y, e.z)]);
+    }
+    tips.sort((a, b) => b[0] - a[0]);
+    s.chant = tips.slice(0, 18).map(t => toWorld(t[1]));
+  } else if (s.kind === 'columna') { // the column is a stalactite that reached the floor: it sings along its length
+    tri.computeBoundingBox(); const bb = tri.boundingBox, sz = new THREE.Vector3(), ctr = new THREE.Vector3(); bb.getSize(sz); bb.getCenter(ctr);
+    const ax = sz.x >= sz.y && sz.x >= sz.z ? 'x' : sz.y >= sz.z ? 'y' : 'z';
+    for (const f of [-.4, -.2, 0, .2, .4]) { const v = ctr.clone(); v[ax] += sz[ax] * f; s.chant.push(toWorld(v)); }
+  }
+  const np = s.views.net.children[1].geometry.attributes.position; s.body = [];
+  for (let i = 0; i < np.count; i += 4) s.body.push(toWorld(new THREE.Vector3().fromBufferAttribute(np, i)));
+  emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []); emit.body = slots.flatMap(x => x.body || []);
+  emit.tips = slots.filter(x => x.kind === 'techo').flatMap(x => x.chant || []); emit.column = slots.filter(x => x.kind === 'columna').flatMap(x => x.chant || []);
+  showEmitters();
+  console.log(`sonido: escaneo ${si + 1}, ${s.water.length} focos de agua y ${s.chant.length} de canto`);
+}
+let emitMarks = null;
+function showEmitters() { // ?debug=sonido draws the sound sources
+  if (!new URLSearchParams(location.search).has('debug')) return;
+  if (emitMarks) scene.remove(emitMarks); emitMarks = new THREE.Group();
+  const sph = new THREE.SphereGeometry(.25, 10, 8);
+  for (const v of emit.water) { const m = new THREE.Mesh(sph, new THREE.MeshBasicMaterial({ color: 0x33c6ff, fog: false })); m.position.copy(v); emitMarks.add(m); }
+  for (const v of emit.chant) { const m = new THREE.Mesh(sph, new THREE.MeshBasicMaterial({ color: 0xffc040, fog: false })); m.position.copy(v); emitMarks.add(m); }
+  scene.add(emitMarks);
+}
+function nearest(list, from) { let best = Infinity, at = null; for (const v of list) { const d = v.distanceToSquared(from); if (d < best) { best = d; at = v; } } return [Math.sqrt(best), at]; }
+
+/* ---------- sound: a cave that echoes, water near the blue, a chant near the stalactites ---------- */
+let AC = null, send, bed, water, chant, master, jungle, vib = [], lenta, granos, cantos;
+const noiseBuf = sec => { const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
+const loopNoise = (sec = 4) => { const n = AC.createBufferSource(); n.buffer = noiseBuf(sec); n.loop = true; n.start(); return n; };
+const filt = (type, f, Q = 1) => { const b = AC.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = Q; return b; };
+const gain = v => { const g = AC.createGain(); g.gain.value = v; return g; };
+const lfo = (hz, depth, target) => { const o = AC.createOscillator(), g = gain(depth); o.frequency.value = hz; o.connect(g).connect(target); o.start(AC.currentTime + Math.random() * 4); return o; };
+function voice(wet) { // a placed sound: its own level, a 3D panner, a share in the echo
+  const v = { input: gain(1), synth: gain(1), level: gain(0), pan: new PannerNode(AC, { panningModel: 'HRTF', distanceModel: 'linear', rolloffFactor: 0 }) };
+  v.synth.connect(v.input); v.input.connect(v.level).connect(v.pan); v.pan.connect(master); v.pan.connect(gain(wet)).connect(send);
+  return v;
+}
+function audio() {
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  const comp = new DynamicsCompressorNode(AC, { threshold: -14, knee: 10, ratio: 4 }); comp.connect(AC.destination);
+  master = gain(.85); master.connect(comp);
+  // the cave: a long, dark reverb and a few late reflections off far walls
+  const len = AC.sampleRate * 6.5, ir = AC.createBuffer(2, len, AC.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0;
+    for (let i = 0; i < len; i++) { lp += ((Math.random() * 2 - 1) - lp) * (.5 - .42 * i / len); d[i] = lp * Math.pow(1 - i / len, 2.2) * 1.6; } }
+  const rev = AC.createConvolver(); rev.buffer = ir; rev.connect(gain(.75)).connect(master);
+  send = gain(1); send.connect(rev);
+  for (const [t, fbk, pan] of [[.31, .35, -.6], [.57, .3, .5], [1.13, .25, -.1]]) { // echoes
+    const dl = AC.createDelay(2); dl.delayTime.value = t; const fb = gain(fbk), lp = filt('lowpass', 1800), sp = new StereoPannerNode(AC, { pan });
+    send.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(sp).connect(gain(.5)).connect(master); lp.connect(gain(.3)).connect(rev);
+  }
+  // bed: inside, almost silence. Only the low breath of the cave and a hush of air
+  bed = gain(1); bed.connect(master); bed.connect(send); bed.synth = gain(1); bed.synth.connect(bed);
+  loopNoise().connect(filt('lowpass', 90)).connect(gain(.07)).connect(bed.synth);
+  loopNoise().connect(filt('bandpass', 700, .6)).connect(gain(.004)).connect(send);
+  // outside: the jungle. Insects, crickets, leaves, and birds (see birdCall). It is muffled as you go in
+  jungle = gain(0); jungle.muf = filt('lowpass', 9000); jungle.connect(jungle.muf).connect(master); jungle.muf.connect(gain(.08)).connect(send);
+  const cic = gain(.03); loopNoise().connect(filt('bandpass', 5200, 4)).connect(cic).connect(jungle); lfo(31, .025, cic.gain); lfo(.09, .02, cic.gain);
+  const cic2 = gain(.018); loopNoise().connect(filt('bandpass', 7400, 6)).connect(cic2).connect(jungle); lfo(43, .015, cic2.gain); lfo(.05, .012, cic2.gain);
+  for (const [f, rate, pan] of [[4300, 11, -.7], [3900, 9.3, .6]]) { // crickets
+    const o = AC.createOscillator(); o.frequency.value = f; const g = gain(0), sp = new StereoPannerNode(AC, { pan });
+    const gate = AC.createOscillator(); gate.type = 'square'; gate.frequency.value = rate; const gd = gain(.012); gate.connect(gd).connect(g.gain);
+    const env = gain(0); o.connect(g).connect(env).connect(sp).connect(jungle); lfo(.3 + Math.random() * .2, 1, env.gain); o.start(); gate.start();
+  }
+  const leaves = gain(.05); loopNoise().connect(filt('bandpass', 1400, .7)).connect(leaves).connect(jungle); lfo(.08, .04, leaves.gain); lfo(.21, .015, leaves.gain);
+  // water: still water. Barely a sound of its own; what you hear are drops falling into it (see plink)
+  water = voice(.6);
+  const still = gain(.03); loopNoise().connect(filt('lowpass', 260)).connect(still).connect(water.synth); lfo(.11, .02, still.gain);
+  // chant: the rubbed-stone harmonics as a slow, breathing choir
+  chant = voice(.9);
+  for (const [f0, amp] of [[146.83, 1], [220, .7], [293.66, .45]]) {
+    const vib = AC.createOscillator(); vib.frequency.value = 4.2 + Math.random(); const vd = gain(f0 * .004); vib.connect(vd); vib.start();
+    for (let n = 1; n <= 6; n++) {
+      const o = AC.createOscillator(); o.frequency.value = f0 * n * (1 + (n > 3 ? .003 * n : 0)); vd.connect(o.frequency);
+      const g = gain(amp * .05 / Math.pow(n, 1.1)); lfo(.03 + Math.random() * .09, amp * .045 / Math.pow(n, 1.1), g.gain);
+      o.connect(g).connect(chant.synth); o.start();
+      // friction: noise pulled through a narrow band at the same partial, as when the hand rubs the stone
+      if (n <= 3) { const fr = gain(.0); loopNoise(2).connect(filt('bandpass', f0 * n, 45)).connect(fr).connect(chant.synth); lfo(.05 + Math.random() * .05, amp * .35, fr.gain); }
+    }
+    const saw = AC.createOscillator(); saw.type = 'sawtooth'; saw.frequency.value = f0; vd.connect(saw.frequency); // a hummed "o"
+    const vo = gain(.0); saw.connect(filt('bandpass', 420, 6)).connect(vo).connect(chant.synth); saw.connect(filt('bandpass', 820, 8)).connect(vo); lfo(.04 + Math.random() * .04, amp * .05, vo.gain); saw.start();
+  }
+  for (const [name, v] of [['agua', water], ['canto', chant], ['eco', null]]) recording(name, v); // real recordings, if they are in sonidos/
+  // the real stalactites: cuts of recording II, layered at the nearest stalactites, slowed, and broken into grains; the chants of recording III at the column
+  vib = [0, 1, 2].map(() => voice(.9)); lenta = voice(1.1); granos = voice(1); cantos = voice(.8);
+  for (const v of vib) looper(v.input, () => pickBuf('vibra'));
+  looper(lenta.input, () => pickBuf('lenta'), 3); looper(cantos.input, () => pickBuf('cantos'), 2);
+  loadSamples();
+}
+const SAMPLES = { vibra: ['vibra-01', 'vibra-02', 'vibra-03', 'vibra-04', 'vibra-05', 'vibra-06'], lenta: ['vibra-lenta-01', 'vibra-lenta-02'], cantos: ['cantos-01'] };
+const bufs = { vibra: [], lenta: [], cantos: [] };
+async function loadSamples() {
+  for (const [k, names] of Object.entries(SAMPLES)) for (const n of names) {
+    try { const r = await fetch(`sonidos/${n}.mp3`); if (r.ok) bufs[k].push(await AC.decodeAudioData(await r.arrayBuffer())); } catch (e) { /* that layer stays silent */ }
+  }
+  console.log(`sonido: ${bufs.vibra.length} cortes de vibración, ${bufs.lenta.length} lentos, ${bufs.cantos.length} cantos`);
+}
+const pickBuf = k => bufs[k].length ? bufs[k][Math.floor(Math.random() * bufs[k].length)] : null;
+function looper(out, pick, xf = 1.5) { // plays one recording after another, each overlapping the last, so cuts pile up and never stop
+  let next = 0;
+  (function sched() {
+    const b = pick(); if (!b) { setTimeout(sched, 1000); return; }
+    next = Math.max(next, AC.currentTime + .05);
+    const src = AC.createBufferSource(); src.buffer = b; src.connect(out); src.start(next);
+    next += Math.max(1, b.duration - xf - Math.random() * xf);
+    setTimeout(sched, Math.max(0, (next - AC.currentTime - 1.5) * 1000));
+  })();
+}
+function grain(v, k) { // a short piece of a vibration, at another speed, with a soft envelope
+  const b = pickBuf('vibra'); if (!b) return;
+  const t = AC.currentTime + Math.random() * .03, len = .06 + Math.random() * .22, rate = [.5, .75, 1, 1, 1.5, 2][Math.floor(Math.random() * 6)] * (1 + (Math.random() - .5) * .03);
+  const src = AC.createBufferSource(), g = gain(0), sp = new StereoPannerNode(AC, { pan: (Math.random() - .5) * 1.2 });
+  src.buffer = b; src.playbackRate.value = rate;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.55 * k, t + len / 2); g.gain.linearRampToValueAtTime(0, t + len);
+  src.connect(g).connect(sp).connect(v.input); src.start(t, Math.random() * Math.max(0, b.duration - 1), len * rate + .05);
+}
+async function recording(name, v) {
+  for (const ext of ['mp3', 'wav']) {
+    try {
+      const r = await fetch(`sonidos/${name}.${ext}`); if (!r.ok) continue;
+      const buf = await AC.decodeAudioData(await r.arrayBuffer()), src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
+      if (v) { v.synth.gain.setTargetAtTime(0, AC.currentTime, 1); src.connect(v.input); } else { bed.synth.gain.setTargetAtTime(0, AC.currentTime, 1); src.connect(gain(.6)).connect(bed); }
+      src.start(); console.log(`sonido: sonidos/${name}.${ext}`); return;
+    } catch (e) { /* keep the synthesized voice */ }
+  }
+}
+function plink(pos, k, wet = 1.6) { // a drop on still water: a small rising "plink", then the echo
+  const t = AC.currentTime, o = AC.createOscillator(), g = gain(0), f = 700 + Math.random() * 900;
+  const p = new PannerNode(AC, { panningModel: 'HRTF', refDistance: 2.5, rolloffFactor: 1.2 });
+  p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z;
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * (2 + Math.random()), t + .06);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.1 * k, t + .002); g.gain.exponentialRampToValueAtTime(.0001, t + .11);
+  o.connect(g).connect(p); p.connect(master); p.connect(gain(wet)).connect(send); o.start(t); o.stop(t + .14);
+}
+function birdCall(k) { // a bird somewhere outside, a few falling or rising notes
+  const t0 = AC.currentTime, sp = new StereoPannerNode(AC, { pan: Math.random() * 2 - 1 }), g = gain(.05 * k);
+  sp.connect(g).connect(jungle);
+  const base = 1800 + Math.random() * 2200, notes = 2 + Math.floor(Math.random() * 4), up = Math.random() < .5, gap = .08 + Math.random() * .15;
+  for (let i = 0; i < notes; i++) {
+    const t = t0 + i * gap, o = AC.createOscillator(), e = gain(0), f = base * (up ? 1 + i * .08 : 1 - i * .06);
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * (up ? 1.25 : .8), t + gap * .8);
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(1, t + .01); e.gain.exponentialRampToValueAtTime(.0001, t + gap * .9);
+    o.connect(e).connect(sp); o.start(t); o.stop(t + gap);
+  }
+}
+const near01 = (d, inner, outer) => { const x = Math.max(0, Math.min(1, (outer - d) / (outer - inner))); return x * x * (3 - 2 * x); };
+const _fw = new THREE.Vector3(), _up = new THREE.Vector3();
+/* ---------- sound zones: each place favours some layers, and they take turns, a few at a time ----------
+   Closed places (rock on many sides) bring silence, the cave's breath and more echo; open places bring the chants and the jungle;
+   near the stalactites, their vibrations; near the blue, the water. Drops fall everywhere and don't take a turn. */
+const ROTATING = ['vibra', 'lenta', 'granos', 'canto', 'cantos', 'selva', 'azul', 'fondo'];
+const act = Object.fromEntries(ROTATING.map(k => [k, 0])), zone = { closed: 0, open: 1, tips: 0, blue: 0, inside: 0 };
+let zoneT = 0, rotT = 0, playing = [], lastLead = '';
+const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[1,1,1],[1,1,-1],[1,-1,1],[1,-1,-1],[-1,1,1],[-1,1,-1],[-1,-1,1],[-1,-1,-1]].map(a => new THREE.Vector3(...a).normalize());
+const affinity = {
+  vibra: () => zone.tips, lenta: () => .5 * zone.tips + .5 * zone.closed, granos: () => zone.tips * (.4 + .6 * zone.closed), canto: () => .6 * zone.tips,
+  cantos: () => zone.open * (.3 + .7 * zone.inside), selva: () => zone.open * (1 - zone.inside), azul: () => zone.blue, fondo: () => zone.closed,
+};
+function measureZone(cp) {
+  const hit = new Set(), dir = new THREE.Vector3(); // in how many of 14 directions is there rock within 9 units
+  for (const v of emit.body) { if (v.distanceToSquared(cp) > 81) continue; dir.subVectors(v, cp).normalize(); let best = -2, bi = 0; DIRS.forEach((u, i) => { const c = u.dot(dir); if (c > best) { best = c; bi = i; } }); hit.add(bi); }
+  zone.closed = hit.size / 14; zone.open = 1 - zone.closed;
+  zone.tips = emit.tips.length ? near01(nearest(emit.tips, cp)[0], 3, 16) : 0;
+  zone.blue = emit.water.length ? near01(nearest(emit.water, cp)[0], 2, 14) : 0;
+  zone.inside = emit.body.length ? near01(nearest(emit.body, cp)[0], 2, 16) : 0;
+}
+function rotate() { // draw at most cfg.capas layers at random, weighted by how well each fits this place
+  const pool = ROTATING.filter(k => cfg[k].on && cfg[k].vol > 0).map(k => [k, .04 + affinity[k]()]); playing = [];
+  for (let i = 0; i < cfg.capas && pool.length; i++) {
+    let r = Math.random() * pool.reduce((a, b) => a + b[1], 0), j = 0;
+    while (j < pool.length - 1 && (r -= pool[j][1]) > 0) j++;
+    playing.push(pool.splice(j, 1)[0][0]);
+  }
+  const now = document.getElementById('sNow'); if (now) now.textContent = 'sonando: gotas' + playing.map(k => ', ' + SOUNDS.find(x => x[0] === k)[1]).join('');
+}
+function updateSound(dt) {
+  if (!AC) return; const t = AC.currentTime, L = AC.listener, cp = camera.position;
+  camera.getWorldDirection(_fw); _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  if (L.positionX) { L.positionX.value = cp.x; L.positionY.value = cp.y; L.positionZ.value = cp.z; L.forwardX.value = _fw.x; L.forwardY.value = _fw.y; L.forwardZ.value = _fw.z; L.upX.value = _up.x; L.upY.value = _up.y; L.upZ.value = _up.z; }
+  else { L.setPosition(cp.x, cp.y, cp.z); L.setOrientation(_fw.x, _fw.y, _fw.z, _up.x, _up.y, _up.z); }
+  const place = (v, list, inner, outer, top) => {
+    const [d, at] = nearest(list, cp); if (!at) { v.level.gain.setTargetAtTime(0, t, .5); return 0; }
+    const k = near01(d, inner, outer);
+    v.pan.positionX.setTargetAtTime(at.x, t, .4); v.pan.positionY.setTargetAtTime(at.y, t, .4); v.pan.positionZ.setTargetAtTime(at.z, t, .4);
+    v.level.gain.setTargetAtTime(k * top, t, .6); return k;
+  };
+  if (t > zoneT) { measureZone(cp); zoneT = t + .5;
+    const lead = ROTATING.filter(k => cfg[k].on).sort((a, b) => affinity[b]() - affinity[a]())[0] || '';
+    if (lead !== lastLead && affinity[lead] && affinity[lead]() > .5 && !playing.includes(lead)) rotT = Math.min(rotT, t + 3); // a new place: change soon
+    lastLead = lead; }
+  if (t > rotT) { rotate(); rotT = t + cfg.rotacion * (.7 + .6 * Math.random()); }
+  for (const k of ROTATING) act[k] += ((playing.includes(k) ? 1 : 0) - act[k]) * Math.min(1, dt / 4); // four-second fades
+  const on = k => cfg[k].on ? cfg[k].vol * (k in act ? act[k] : 1) : 0;
+  master.gain.setTargetAtTime(.85 * cfg.volumen, t, .1);
+  const kw = place(water, emit.water, 2, 14, .8 * on('azul')), kc = place(chant, emit.chant, 2.5, 16, .75 * on('canto'));
+  // each vibration voice sits at one of the three nearest stalactites, so walking among them mixes the cuts
+  const byDist = emit.tips.map(v => [v.distanceTo(cp), v]).sort((x, y) => x[0] - y[0]);
+  vib.forEach((v, i) => { const e = byDist[i]; if (!e) { v.level.gain.setTargetAtTime(0, t, .5); return; }
+    v.pan.positionX.setTargetAtTime(e[1].x, t, .4); v.pan.positionY.setTargetAtTime(e[1].y, t, .4); v.pan.positionZ.setTargetAtTime(e[1].z, t, .4);
+    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, .6); });
+  place(lenta, emit.tips, 3, 24, .8 * on('lenta'));
+  const kg = place(granos, emit.tips, 2, 12, on('granos'));
+  if (cfg.granos.on && kg > .02) for (let n = 0, m = cfg.granos.cantidad * dt * kg * act.granos; n < 4 && Math.random() < m - n; n++) grain(granos, 1);
+  place(cantos, emit.column, 3, 20, on('cantos'));
+  bed.gain.setTargetAtTime(on('fondo'), t, .5);
+  // far from the rock: the jungle. Inside: silence, drops, echo
+  const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
+  jungle.gain.setTargetAtTime(.9 * (1 - inside) * on('selva'), t, 1.2); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, 1.2);
+  send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, .8); // closed places echo more
+  if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside) * act.selva) birdCall((1 - inside) * cfg.selva.vol);
+  if (cfg.gotas.on && Math.random() < dt * cfg.gotas.cantidad / 60 * (.3 + .7 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), (.4 + .6 * inside) * cfg.gotas.vol);
+  if (cfg.azul.on && kw > .05 && Math.random() < dt * cfg.azul.cantidad / 60 * kw * act.azul) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, (.6 + .6 * kw) * cfg.azul.vol); }
+}
+function strike(freq, vol = .35) {
+  if (!AC) return; const t = AC.currentTime;
+  [[1, 1, 2.8], [2.756, .5, 1.4], [5.404, .25, .7], [8.933, .12, .35]].forEach(([r, a, dec]) => {
+    for (const det of [1, 1.004]) { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = freq * r * det;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * a * .5, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dec);
+      o.connect(g); g.connect(master); g.connect(send); o.start(t); o.stop(t + dec + .05); }
+  });
+}
+function playPiece(at, vol) { // touching a stalactite: a few seconds of its recorded vibration, from where it hangs
+  const b = pickBuf('vibra'), t = AC.currentTime, len = 2.5 + Math.random() * 2, src = AC.createBufferSource(), g = gain(0);
+  const p = new PannerNode(AC, { panningModel: 'HRTF', rolloffFactor: 0 }); p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.9 * vol, t + .08); g.gain.setTargetAtTime(0, t + len * .5, len * .2);
+  src.buffer = b; src.connect(g).connect(p); p.connect(master); p.connect(gain(1.2)).connect(send); src.start(t, Math.random() * (b.duration - len - .5), len + 1);
+}
+// touching the rock: near a stalactite it plays its recorded vibration, or else rings in the chant's own key
+function scratch(at, vol) { // a hand rubbing rock: grains of friction, a little stone resonance, heard wherever you are
+  const t = AC.currentTime, len = .35 + Math.random() * .6, src = AC.createBufferSource(); src.buffer = noiseBuf(2);
+  const hp = filt('highpass', 1200), bp = filt('bandpass', 2200 + Math.random() * 2600, 1.2), stone = filt('bandpass', 280 + Math.random() * 300, 7);
+  const env = gain(0), body = gain(.35), out = gain(vol * 1.6), p = new PannerNode(AC, { panningModel: 'HRTF', rolloffFactor: 0 });
+  p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
+  // the grain: the level jumps many times a second, as fingertips catch and slip
+  env.gain.setValueAtTime(0, t);
+  for (let u = 0; u < len; u += .018 + Math.random() * .045) env.gain.setValueAtTime((.25 + Math.random() * .75) * Math.sin(Math.PI * u / len), t + u);
+  env.gain.setValueAtTime(0, t + len);
+  src.connect(hp).connect(bp).connect(env); src.connect(stone).connect(body).connect(env);
+  env.connect(out).connect(p); p.connect(master); p.connect(gain(.8)).connect(send);
+  src.start(t, Math.random()); src.stop(t + len + .05);
+}
+// touching the rock: a scratch where the cursor meets the rock; near a stalactite, its recorded vibration answers softly
+const touch = () => {
+  if (!cfg.tocar.on || !AC) return;
+  caster.setFromCamera(new THREE.Vector2(mx, my), camera);
+  const hit = caster.intersectObjects(slots.map(x => x.group), true).find(h => h.object.visible && !h.object.isLine);
+  const at = hit ? hit.point : camera.position.clone().add(cursorRay().clone().multiplyScalar(4));
+  scratch(at, cfg.tocar.vol);
+  const [d, tip] = nearest(emit.tips, at);
+  if (tip && d < 6 && bufs.vibra.length) playPiece(tip, cfg.tocar.vol * .6);
+};
+
+/* ---------- sound settings: a panel to tune each layer, kept in this browser ---------- */
+const NAV = [['orbitar', 'orbitar'], ['flotar', 'flotar'], ['apuntar', 'apuntar'], ['deriva', 'deriva']];
+const SOUNDS = [ // key, label, default on, default volume, drops per minute (if it has them)
+  ['gotas', 'gotas que caen', true, 1, 12],
+  ['azul', 'gotas en el agua azul', true, 1, 30],
+  ['vibra', 'vibraciones de estalactitas', true, 1],
+  ['lenta', 'vibraciones lentas', true, .6],
+  ['granos', 'granos de vibración', true, .5, 8],
+  ['cantos', 'cantos (grabación III)', true, .8],
+  ['canto', 'canto sintetizado', false, .6],
+  ['selva', 'selva (afuera)', false, .8],
+  ['fondo', 'respiración de la cueva', false, 1],
+  ['tocar', 'tocar la roca (clic)', true, 1],
+];
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const STORE = 'cantos-del-cenote:sonido';
+let cfg = defaults(), fileCfg = {};
+const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
+const saved = () => { try { return JSON.parse(localStorage.getItem(STORE) || '{}'); } catch (e) { return {}; } };
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) {} };
+function slider(path, label, min, max, step) {
+  const [a, b] = path.split('.'), val = b ? cfg[a][b] : cfg[a];
+  return `<div class="r"><span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-p="${path}"><span class="v">${val}</span></div>`;
+}
+function renderPanel() {
+  let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
+    <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
+    <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
+    <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
+    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
+  for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : (k === 'granos' ? slider(k + '.cantidad', 'por segundo', 0, 40, 1) : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1))}</div>`;
+  h += `<div class="note">Se guarda en este navegador. Para que sea la configuración de todos, copia y pega el texto en sonidos/config.json del repositorio.</div>
+    <button id="sCopy">copiar configuración</button><button id="sReset">restablecer</button><div class="note" id="sOut"></div>`;
+  const body = document.getElementById('sndBody'); body.innerHTML = h;
+  body.querySelectorAll('input').forEach(i => i.oninput = () => {
+    const [a, b] = i.dataset.p.split('.'), v = i.type === 'checkbox' ? i.checked : Number(i.value);
+    if (b) cfg[a][b] = v; else cfg[a] = v;
+    if (i.type === 'checkbox') i.closest('.s').classList.toggle('off', !v); else i.nextElementSibling.textContent = v;
+    save();
+  });
+  body.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => setNav(b.dataset.nav));
+  document.getElementById('sCopy').onclick = async () => {
+    const txt = JSON.stringify(cfg, null, 2), out = document.getElementById('sOut');
+    try { await navigator.clipboard.writeText(txt); out.textContent = 'Copiada.'; } catch (e) { out.textContent = txt; }
+  };
+  document.getElementById('sReset').onclick = () => { try { localStorage.removeItem(STORE); } catch (e) {} cfg = merge(defaults(), structuredClone(fileCfg)); renderPanel(); setNav(cfg.nav, true); };
+}
+cfg = merge(defaults(), saved()); renderPanel();
+if (location.protocol !== 'file:') fetch('sonidos/config.json').then(r => r.ok ? r.json() : {}).then(j => { fileCfg = j || {}; cfg = merge(merge(defaults(), structuredClone(fileCfg)), saved()); renderPanel(); setNav(cfg.nav, true); }).catch(() => {});
+
+/* ---------- navigation: four ways to move, switched with keys 1 to 4 or in the panel
+   1 orbitar: as in 3D programs. Drag to orbit, right-drag to pan, wheel to zoom toward the cursor, double-click flies to the rock.
+   2 flotar: from inside. Drag to look around, the wheel pushes you forward or back and you keep gliding, right-drag rises, sinks or slides.
+   3 apuntar: the gaze turns toward the edge where the cursor is, hold the left button to glide toward it, the right to drift back.
+   4 deriva: the body drifts by itself through the cave; the mouse only tilts the gaze, the wheel changes the speed.
+   In every mode a short click touches the rock and the lantern follows the cursor. ---------- */
+let mx = 0, my = 0, downT = 0, downX = 0, downY = 0, hover = false, drag = null, yaw = 0, pitch = 1.15, wander = null, wanderT = 0, driftSpeed = 1;
+const keys = {}, vel = new THREE.Vector3(), lastSway = new THREE.Vector3();
+const HINTS = {
+  orbitar: 'orbitar · arrastra para girar la escena, botón derecho para desplazarte, rueda para acercarte, doble clic para volar a la roca',
+  flotar: 'flotar · arrastra para mirar alrededor, la rueda te empuja hacia adelante o atrás, arrastra con el botón derecho para subir, bajar o ir de lado',
+  apuntar: 'apuntar · lleva el cursor a un borde para girar, mantén el botón izquierdo para ir hacia donde apuntas, el derecho para retroceder',
+  deriva: 'deriva · flotas solo por la cueva, el ratón inclina la mirada y la rueda cambia la velocidad',
+};
+addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('#snd')) return; keys[e.code] = true;
+  if (e.code === 'Space') { audio(); touch(); e.preventDefault(); }
+  const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (n >= 0) setNav(NAV[n][0]);
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+const start = document.getElementById('start');
+start.addEventListener('click', () => { audio(); start.style.display = 'none'; });
+const cv = renderer.domElement, aim = e => { mx = e.clientX / innerWidth * 2 - 1; my = -(e.clientY / innerHeight) * 2 + 1; };
+const controls = new OrbitControls(camera, cv);
+Object.assign(controls, { enableDamping: true, dampingFactor: .08, screenSpacePanning: true, zoomToCursor: true, rotateSpeed: .55, panSpeed: .9, zoomSpeed: .9, minDistance: .3, maxDistance: 90 });
+const lookDir = (yw, pt) => new THREE.Vector3(-Math.sin(yw) * Math.cos(pt), Math.sin(pt), -Math.cos(yw) * Math.cos(pt));
+const setLook = (yw, pt, dist = 10) => { yaw = yw; pitch = pt; controls.target.copy(camera.position).addScaledVector(lookDir(yw, pt), dist); controls.update(); };
+setLook(0, 0);
+function lookFromCamera() { const d = new THREE.Vector3(); camera.getWorldDirection(d); yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(Math.max(-1, Math.min(1, d.y))); }
+function setNav(k, quiet) {
+  if (!HINTS[k]) k = 'orbitar';
+  lookFromCamera(); camera.rotation.z = 0; cfg.nav = k; if (!quiet) save();
+  controls.enabled = k === 'orbitar'; if (k === 'orbitar') setLook(yaw, pitch, 6);
+  vel.set(0, 0, 0); fly = null; wander = null; drag = null;
+  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === k));
+  if (!quiet) { msg(HINTS[k]); clearTimeout(setNav.tm); setNav.tm = setTimeout(() => msg(''), 7000); }
+}
+cv.addEventListener('pointermove', e => {
+  aim(e); hover = true; if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (cfg.nav === 'flotar') {
+    if (drag.b === 2) { const rt = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); vel.addScaledVector(rt, dx * .012); vel.y -= dy * .012; }
+    else { yaw -= dx * .0028; pitch = Math.max(-1.45, Math.min(1.45, pitch - dy * .0028)); }
+  }
+});
+cv.addEventListener('pointerleave', () => { hover = false; });
+cv.addEventListener('pointerdown', e => {
+  audio(); aim(e); hover = true; fly = null; downT = performance.now(); downX = e.clientX; downY = e.clientY;
+  drag = { b: e.button, x: e.clientX, y: e.clientY, moved: 0 };
+  if (cfg.nav !== 'orbitar') try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+});
+addEventListener('pointerup', e => {
+  if (e.button === 0 && performance.now() - downT < 250 && Math.hypot(e.clientX - downX, e.clientY - downY) < 5) touch();
+  drag = null; if (e.pointerType === 'touch') hover = false;
+});
+cv.addEventListener('contextmenu', e => e.preventDefault());
+const _ray = new THREE.Vector3(), caster = new THREE.Raycaster();
+caster.params.Points.threshold = .12; caster.params.Line.threshold = .05;
+const cursorRay = () => _ray.set(mx, my, .5).unproject(camera).sub(camera.position).normalize();
+cv.addEventListener('wheel', e => {
+  fly = null; if (cfg.nav === 'orbitar') return; e.preventDefault();
+  const push = Math.max(-4, Math.min(4, -e.deltaY * .012));
+  if (cfg.nav === 'flotar') { const fw = new THREE.Vector3(); camera.getWorldDirection(fw); vel.addScaledVector(fw, push); }
+  else if (cfg.nav === 'apuntar') vel.addScaledVector(cursorRay(), push * 1.5);
+  else { driftSpeed = Math.max(.2, Math.min(4, driftSpeed * (1 + push * .1))); msg(`deriva · velocidad ${driftSpeed.toFixed(1)}`); clearTimeout(setNav.tm); setNav.tm = setTimeout(() => msg(''), 2500); }
+}, { passive: false });
+let fly = null; // a target and camera position to glide to
+cv.addEventListener('dblclick', e => {
+  if (cfg.nav !== 'orbitar') return;
+  aim(e); caster.setFromCamera(new THREE.Vector2(mx, my), camera);
+  const hit = caster.intersectObjects(slots.map(x => x.group), true).find(h => h.object.visible && !h.object.isLine);
+  if (!hit) return;
+  const back = camera.position.clone().sub(hit.point), d = Math.min(back.length(), 5);
+  fly = { target: hit.point.clone(), cam: hit.point.clone().add(back.normalize().multiplyScalar(d)) };
+});
+const turnTo = (from, to, k) => from + ((((to - from + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
+function moveCamera(dt, t) {
+  const nav = cfg.nav, orbit = nav === 'orbitar';
+  // keys drift you through in every mode
+  const fw = new THREE.Vector3(); camera.getWorldDirection(fw); const rt = new THREE.Vector3().crossVectors(fw, camera.up).normalize(), want = new THREE.Vector3();
+  if (keys.KeyW || keys.ArrowUp) want.add(fw); if (keys.KeyS || keys.ArrowDown) want.sub(fw);
+  if (keys.KeyD || keys.ArrowRight) want.add(rt); if (keys.KeyA || keys.ArrowLeft) want.sub(rt);
+  if (keys.KeyE) want.y += 1; if (keys.KeyQ) want.y -= 1;
+  want.multiplyScalar(4.5 * dt);
+  // the cave sways by itself: a slow drift of the body, as in water or in a dream
+  const a = cfg.vaiven, sway = new THREE.Vector3(Math.sin(t * .13) * .45, Math.sin(t * .21 + 1) * .3 + Math.sin(t * .6) * .05, Math.cos(t * .17) * .45).multiplyScalar(a);
+  want.add(sway).sub(lastSway); lastSway.copy(sway);
+  camera.position.add(want);
+  if (orbit) {
+    controls.target.add(want);
+    if (fly) { controls.target.lerp(fly.target, .07); camera.position.lerp(fly.cam, .07); if (camera.position.distanceTo(fly.cam) < .02) fly = null; }
+    controls.update(); return;
+  }
+  if (nav === 'flotar') { vel.multiplyScalar(Math.exp(-dt * .5)); camera.position.addScaledVector(vel, dt); }
+  else if (nav === 'apuntar') {
+    if (hover) { const edge = v => Math.sign(v) * Math.max(0, Math.min(1, (Math.abs(v) - .35) / .6)) ** 2; yaw -= edge(mx) * 1.3 * dt; pitch = Math.max(-1.45, Math.min(1.45, pitch + edge(my) * .9 * dt)); }
+    const go = new THREE.Vector3();
+    if (drag && drag.b === 0 && performance.now() - downT > 160) go.add(cursorRay());
+    if (drag && drag.b === 2) go.sub(cursorRay());
+    vel.lerp(go.multiplyScalar(4.5), drag ? .06 : .02); camera.position.addScaledVector(vel, dt);
+  } else { // deriva
+    if ((!wander || camera.position.distanceTo(wander) < 3 || t > wanderT) && emit.body.length) { wander = emit.body[Math.floor(Math.random() * emit.body.length)]; wanderT = t + 30; }
+    if (wander) vel.lerp(wander.clone().sub(camera.position).normalize().multiplyScalar(.8 * driftSpeed), dt * .25);
+    camera.position.addScaledVector(vel, dt);
+    if (vel.lengthSq() > 1e-4) {
+      const v = vel.clone().normalize(), vy = Math.atan2(-v.x, -v.z), vp = Math.asin(Math.max(-1, Math.min(1, v.y)));
+      yaw = turnTo(yaw, vy - (hover ? mx * .9 : 0), dt * .5);
+      pitch += (Math.max(-1.4, Math.min(1.4, vp * .6 + (hover ? my * .7 : 0))) - pitch) * dt * .5;
+    }
+  }
+  camera.rotation.set(pitch, yaw, Math.sin(t * .11) * .025 * a, 'YXZ');
+}
+
+/* ---------- ui ---------- */
+const bLamp = document.getElementById('lLamp'), bSun = document.getElementById('lSun');
+let light = 'lamp';
+bLamp.onclick = () => { light = 'lamp'; bLamp.classList.add('on'); bSun.classList.remove('on'); };
+bSun.onclick = () => { light = 'sun'; bSun.classList.add('on'); bLamp.classList.remove('on'); };
+document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+  mode = b.dataset.m; document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); applyMode();
+});
+const q = new URLSearchParams(location.search);
+if (q.get('luz') === 'sol') bSun.onclick();
+if (q.get('lectura')) document.querySelector(`[data-m="${q.get('lectura')}"]`)?.onclick();
+if (q.has('sinportada')) start.style.display = 'none';
+if (q.get('cam')) { const c = q.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); setLook(c[3] || 0, c[4] || 0); }
+if (q.get('nav')) cfg.nav = q.get('nav');
+setNav(cfg.nav, true);
+
+/* ---------- loop ---------- */
+const SUN_WARM = new THREE.Color(0xfff1d6), SHAFT_WARM = new THREE.Color(0xfff0cc), SUN_COOL = new THREE.Color(0xcfe4ff); let sunDrift = 0;
+const clock = new THREE.Clock(), lampAim = new THREE.Vector3(0, 0, -1);
+function frame() {
+  const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
+  moveCamera(dt, t); camera.updateMatrixWorld();
+  // the lantern points where the cursor is
+  lampAim.lerp(cursorRay().clone().transformDirection(camera.matrixWorldInverse), .15);
+  lamp.target.position.copy(lampAim);
+  updateSound(dt);
+  const sunOn = light === 'sun';
+  lamp.angle = cfg.luz.apertura * Math.PI / 180; lamp.penumbra = cfg.luz.suavidad;
+  lamp.intensity += ((sunOn ? 10 : 140 * cfg.luz.brillo * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
+  const S = cfg.sol, ap = S.apertura * Math.PI / 180, wide = Math.tan(ap) / Math.tan(.22);
+  sun.angle = ap; sun.color.lerpColors(SUN_WARM, SUN_COOL, S.color); shaftMat.color.lerpColors(SHAFT_WARM, SUN_COOL, S.color);
+  // clouds: now and then the light dims or goes almost dark, then returns
+  const cv0 = vn(sunDrift * .045, 3.1, 7.7) * .65 + vn(sunDrift * .13, 9.2, 1.3) * .35, cover = Math.max(0, Math.min(1, (cv0 - .62 + .5 * S.nubes) / .25));
+  const clear = 1 - cover * Math.min(1, S.nubes * 1.4) * .93;
+  sun.intensity += ((sunOn ? 320 * S.brillo * clear : 0) - sun.intensity) * .05;
+  ambient.intensity += ((sunOn ? .35 * S.ambiente : .1) - ambient.intensity) * .05;
+  shaftMat.opacity += ((sunOn ? .07 * S.haz * clear : 0) - shaftMat.opacity) * .05;
+  shaft.scale.x = shaft.scale.z = wide;
+  sunDrift += dt * S.movimiento; // the mouth of the cenote lets the light wander
+  // the light travels across the mouth of the cenote, the way the sun crosses the sky
+  // with "vuelta completa" it circles the whole scene, passing below too, so there is no clear up or down
+  const R = S.recorrido, c0 = CENTER, wob = new THREE.Vector3((Math.sin(sunDrift * .021) * 6 + Math.sin(sunDrift * .05) * 1.5) * R, 0, (Math.cos(sunDrift * .017) * 4 + Math.cos(sunDrift * .037) * 1.2) * R);
+  if (S.circulo) {
+    const th = sunDrift * .012, ph = sunDrift * .004;
+    sun.position.set(c0.x + Math.sin(th) * Math.cos(ph) * 90, c0.y + Math.cos(th) * 90, c0.z + Math.sin(th) * Math.sin(ph) * 90);
+    sun.target.position.copy(c0).addScaledVector(wob, .3);
+  } else { sun.position.set(c0.x + wob.x, 90, c0.z + wob.z); sun.target.position.copy(c0); }
+  const beam = new THREE.Vector3().subVectors(sun.position, sun.target.position), bl = beam.length();
+  shaft.position.copy(sun.target.position).addScaledVector(beam, .55); shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), beam.normalize()); shaft.scale.y = bl / 46;
+  scene.fog.density = sunOn ? .012 : .02;
+  for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 : .12) - m.emissiveIntensity) * .05;
+  if (bridges) bridges.material.opacity = .3 + .2 * Math.sin(t * .45);
+  for (const s of slots) if (s.views) s.views.net.children[0].material.opacity = (mode === 'net' ? .3 : .06) + .04 * Math.sin(t * .7 + s.seed);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
