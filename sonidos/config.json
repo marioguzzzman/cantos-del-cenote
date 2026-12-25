@@ -3,67 +3,24 @@
   "vaiven": 0.9,
   "oscuridad": 0.4,
   "suavidad": 1.5,
-  "luz": {
-    "brillo": 0.35,
-    "apertura": 13,
-    "suavidad": 1
-  },
-  "sol": {
-    "brillo": 0.15,
-    "apertura": 17,
-    "haz": 0.25,
-    "ambiente": 0.65,
-    "movimiento": 1.4,
-    "recorrido": 0,
-    "nubes": 0.4,
-    "color": 0,
-    "circulo": true
-  },
+  "semilla": 638,
+  "flota": 1.8,
+  "hilos": 0.4,
+  "forma": { "figura": 1, "espacio": 0.7, "pliegue": 0.15, "altura": 0.15, "desorden": 2.8 },
+  "luz": { "brillo": 0.25, "apertura": 8, "suavidad": 1 },
+  "sol": { "brillo": 0.5, "apertura": 17, "haz": 0.1, "ambiente": 2.8, "movimiento": 4, "recorrido": 1, "nubes": 0.5, "color": 0, "circulo": true },
   "volumen": 0.2,
   "eco": 0.85,
   "capas": 3,
   "rotacion": 30,
-  "gotas": {
-    "on": true,
-    "vol": 0.6,
-    "cantidad": 8
-  },
-  "azul": {
-    "on": true,
-    "vol": 0.65,
-    "cantidad": 3
-  },
-  "vibra": {
-    "on": true,
-    "vol": 0.2
-  },
-  "lenta": {
-    "on": true,
-    "vol": 0.45
-  },
-  "granos": {
-    "on": true,
-    "vol": 0.45,
-    "cantidad": 3
-  },
-  "cantos": {
-    "on": true,
-    "vol": 0.8
-  },
-  "canto": {
-    "on": true,
-    "vol": 0.25
-  },
-  "selva": {
-    "on": true,
-    "vol": 0.8
-  },
-  "fondo": {
-    "on": true,
-    "vol": 0.15
-  },
-  "tocar": {
-    "on": true,
-    "vol": 0.1
-  }
+  "gotas": { "on": true, "vol": 0.6, "cantidad": 8 },
+  "azul": { "on": true, "vol": 0.65, "cantidad": 3 },
+  "vibra": { "on": true, "vol": 0.2 },
+  "lenta": { "on": true, "vol": 0.45 },
+  "granos": { "on": true, "vol": 0.45, "cantidad": 3 },
+  "cantos": { "on": true, "vol": 0.8 },
+  "canto": { "on": true, "vol": 0.25 },
+  "selva": { "on": true, "vol": 0.8 },
+  "fondo": { "on": true, "vol": 0.15 },
+  "tocar": { "on": true, "vol": 0.45 }
 }
