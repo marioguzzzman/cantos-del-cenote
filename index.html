@@ -305,7 +305,7 @@ addEventListener('dragleave', e => { if (!e.relatedTarget) drop.style.display = 
 addEventListener('drop', e => { e.preventDefault(); drop.style.display = 'none'; for (const f of e.dataTransfer.files) loadFile(f); });
 
 /* ---------- where the sounds live: the blue of the scans (water) and the stalactites (chant) ---------- */
-const emit = { water: [], chant: [], body: [] }; // world positions
+const emit = { water: [], chant: [], body: [], tips: [], column: [] }; // world positions
 function findEmitters(si, tri, size) {
   const s = slots[si], p = tri.attributes.position, c = tri.attributes.color;
   s.group.updateMatrixWorld(true);
@@ -350,6 +350,7 @@ function findEmitters(si, tri, size) {
   const np = s.views.net.children[1].geometry.attributes.position; s.body = [];
   for (let i = 0; i < np.count; i += 4) s.body.push(toWorld(new THREE.Vector3().fromBufferAttribute(np, i)));
   emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []); emit.body = slots.flatMap(x => x.body || []);
+  emit.tips = slots[0].chant || []; emit.column = slots[1].chant || [];
   showEmitters();
   console.log(`sonido: escaneo ${si + 1}, ${s.water.length} focos de agua y ${s.chant.length} de canto`);
 }
@@ -365,7 +366,7 @@ function showEmitters() { // ?debug=sonido draws the sound sources
 function nearest(list, from) { let best = Infinity, at = null; for (const v of list) { const d = v.distanceToSquared(from); if (d < best) { best = d; at = v; } } return [Math.sqrt(best), at]; }
 
 /* ---------- sound: a cave that echoes, water near the blue, a chant near the stalactites ---------- */
-let AC = null, send, bed, water, chant, master, jungle;
+let AC = null, send, bed, water, chant, master, jungle, vib = [], lenta, granos, cantos;
 const noiseBuf = sec => { const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
 const loopNoise = (sec = 4) => { const n = AC.createBufferSource(); n.buffer = noiseBuf(sec); n.loop = true; n.start(); return n; };
 const filt = (type, f, Q = 1) => { const b = AC.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = Q; return b; };
@@ -423,6 +424,38 @@ function audio() {
     const vo = gain(.0); saw.connect(filt('bandpass', 420, 6)).connect(vo).connect(chant.synth); saw.connect(filt('bandpass', 820, 8)).connect(vo); lfo(.04 + Math.random() * .04, amp * .05, vo.gain); saw.start();
   }
   for (const [name, v] of [['agua', water], ['canto', chant], ['eco', null]]) recording(name, v); // real recordings, if they are in sonidos/
+  // the real stalactites: cuts of recording II, layered at the nearest stalactites, slowed, and broken into grains; the chants of recording III at the column
+  vib = [0, 1, 2].map(() => voice(.9)); lenta = voice(1.1); granos = voice(1); cantos = voice(.8);
+  for (const v of vib) looper(v.input, () => pickBuf('vibra'));
+  looper(lenta.input, () => pickBuf('lenta'), 3); looper(cantos.input, () => pickBuf('cantos'), 2);
+  loadSamples();
+}
+const SAMPLES = { vibra: ['vibra-01', 'vibra-02', 'vibra-03', 'vibra-04', 'vibra-05', 'vibra-06'], lenta: ['vibra-lenta-01', 'vibra-lenta-02'], cantos: ['cantos-01'] };
+const bufs = { vibra: [], lenta: [], cantos: [] };
+async function loadSamples() {
+  for (const [k, names] of Object.entries(SAMPLES)) for (const n of names) {
+    try { const r = await fetch(`sonidos/${n}.mp3`); if (r.ok) bufs[k].push(await AC.decodeAudioData(await r.arrayBuffer())); } catch (e) { /* that layer stays silent */ }
+  }
+  console.log(`sonido: ${bufs.vibra.length} cortes de vibración, ${bufs.lenta.length} lentos, ${bufs.cantos.length} cantos`);
+}
+const pickBuf = k => bufs[k].length ? bufs[k][Math.floor(Math.random() * bufs[k].length)] : null;
+function looper(out, pick, xf = 1.5) { // plays one recording after another, each overlapping the last, so cuts pile up and never stop
+  let next = 0;
+  (function sched() {
+    const b = pick(); if (!b) { setTimeout(sched, 1000); return; }
+    next = Math.max(next, AC.currentTime + .05);
+    const src = AC.createBufferSource(); src.buffer = b; src.connect(out); src.start(next);
+    next += Math.max(1, b.duration - xf - Math.random() * xf);
+    setTimeout(sched, Math.max(0, (next - AC.currentTime - 1.5) * 1000));
+  })();
+}
+function grain(v, k) { // a short piece of a vibration, at another speed, with a soft envelope
+  const b = pickBuf('vibra'); if (!b) return;
+  const t = AC.currentTime + Math.random() * .03, len = .06 + Math.random() * .22, rate = [.5, .75, 1, 1, 1.5, 2][Math.floor(Math.random() * 6)] * (1 + (Math.random() - .5) * .03);
+  const src = AC.createBufferSource(), g = gain(0), sp = new StereoPannerNode(AC, { pan: (Math.random() - .5) * 1.2 });
+  src.buffer = b; src.playbackRate.value = rate;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.55 * k, t + len / 2); g.gain.linearRampToValueAtTime(0, t + len);
+  src.connect(g).connect(sp).connect(v.input); src.start(t, Math.random() * Math.max(0, b.duration - 1), len * rate + .05);
 }
 async function recording(name, v) {
   for (const ext of ['mp3', 'wav']) {
@@ -469,6 +502,15 @@ function updateSound(dt) {
   const on = k => cfg[k].on ? cfg[k].vol : 0;
   master.gain.setTargetAtTime(.85 * cfg.volumen, t, .1);
   const kw = place(water, emit.water, 2, 14, .8 * on('azul')), kc = place(chant, emit.chant, 2.5, 16, .75 * on('canto'));
+  // each vibration voice sits at one of the three nearest stalactites, so walking among them mixes the cuts
+  const byDist = emit.tips.map(v => [v.distanceTo(cp), v]).sort((x, y) => x[0] - y[0]);
+  vib.forEach((v, i) => { const e = byDist[i]; if (!e) { v.level.gain.setTargetAtTime(0, t, .5); return; }
+    v.pan.positionX.setTargetAtTime(e[1].x, t, .4); v.pan.positionY.setTargetAtTime(e[1].y, t, .4); v.pan.positionZ.setTargetAtTime(e[1].z, t, .4);
+    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, .6); });
+  place(lenta, emit.tips, 3, 24, .8 * on('lenta'));
+  const kg = place(granos, emit.tips, 2, 12, on('granos'));
+  if (cfg.granos.on && kg > .02) for (let n = 0, m = cfg.granos.cantidad * dt * kg; n < 4 && Math.random() < m - n; n++) grain(granos, 1);
+  place(cantos, emit.column, 3, 20, on('cantos'));
   bed.gain.setTargetAtTime(on('fondo'), t, .5);
   // far from the rock: the jungle. Inside: silence, drops, echo
   const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
@@ -486,15 +528,26 @@ function strike(freq, vol = .35) {
       o.connect(g); g.connect(master); g.connect(send); o.start(t); o.stop(t + dec + .05); }
   });
 }
-// touching the rock: near a stalactite it rings in the chant's own key
-const touch = () => { if (!cfg.tocar.on) return; const [d] = nearest(emit.chant, camera.position); strike(d < 8 ? [146.83, 220, 293.66][Math.floor(Math.random() * 3)] : 160 + Math.max(0, Math.min(1, (camera.position.y + 8) / 14)) * 380, .35 * cfg.tocar.vol); };
+function playPiece(at, vol) { // touching a stalactite: a few seconds of its recorded vibration, from where it hangs
+  const b = pickBuf('vibra'), t = AC.currentTime, len = 2.5 + Math.random() * 2, src = AC.createBufferSource(), g = gain(0);
+  const p = new PannerNode(AC, { panningModel: 'HRTF', refDistance: 3, rolloffFactor: .6 }); p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.9 * vol, t + .08); g.gain.setTargetAtTime(0, t + len * .5, len * .2);
+  src.buffer = b; src.connect(g).connect(p); p.connect(master); p.connect(gain(1.2)).connect(send); src.start(t, Math.random() * (b.duration - len - .5), len + 1);
+}
+// touching the rock: near a stalactite it plays its recorded vibration, or else rings in the chant's own key
+const touch = () => { if (!cfg.tocar.on) return; const [d] = nearest(emit.chant, camera.position);
+  if (d < 8 && bufs.vibra.length) { const [, at] = nearest(emit.tips.length ? emit.tips : emit.chant, camera.position); playPiece(at, cfg.tocar.vol); return; } strike(d < 8 ? [146.83, 220, 293.66][Math.floor(Math.random() * 3)] : 160 + Math.max(0, Math.min(1, (camera.position.y + 8) / 14)) * 380, .35 * cfg.tocar.vol); };
 
 /* ---------- sound settings: a panel to tune each layer, kept in this browser ---------- */
 const NAV = [['orbitar', 'orbitar'], ['flotar', 'flotar'], ['apuntar', 'apuntar'], ['deriva', 'deriva']];
 const SOUNDS = [ // key, label, default on, default volume, drops per minute (if it has them)
   ['gotas', 'gotas que caen', true, 1, 12],
   ['azul', 'gotas en el agua azul', true, 1, 30],
-  ['canto', 'canto de las estalactitas', false, .6],
+  ['vibra', 'vibraciones de estalactitas', true, 1],
+  ['lenta', 'vibraciones lentas', true, .6],
+  ['granos', 'granos de vibración', true, .5, 8],
+  ['cantos', 'cantos (grabación III)', true, .8],
+  ['canto', 'canto sintetizado', false, .6],
   ['selva', 'selva (afuera)', false, .8],
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
@@ -514,7 +567,7 @@ function renderPanel() {
     <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
     <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}</div>`;
-  for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1)}</div>`;
+  for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : (k === 'granos' ? slider(k + '.cantidad', 'por segundo', 0, 40, 1) : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1))}</div>`;
   h += `<div class="note">Se guarda en este navegador. Para que sea la configuración de todos, copia y pega el texto en sonidos/config.json del repositorio.</div>
     <button id="sCopy">copiar configuración</button><button id="sReset">restablecer</button><div class="note" id="sOut"></div>`;
   const body = document.getElementById('sndBody'); body.innerHTML = h;
