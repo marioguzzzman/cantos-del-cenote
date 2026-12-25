@@ -263,7 +263,7 @@ function startView() { // stand on the path between the first two models, facing
   const mid = a.pos.clone().lerp(b.pos, .5), away = mid.clone().sub(CENTER).setLength(Math.max(SIZES[a.name] || 3, SIZES[b.name] || 3) * SCALE * .9);
   camera.position.copy(mid).add(away); controls.target.copy(mid); controls.update();
 }
-let mode = 'sola'; // each rock starts whole and now and then turns to fragments or dust by itself (see lecturas)
+let mode = 'sola'; // starts whole, and turns to fragments and then to dust by itself (see lecturas)
 function setScan(slot, geo, size, mat = meshMat) {
   const s = slots[slot]; scene.remove(s.group); s.group = new THREE.Group(); s.group.position.copy(s.pos); s.size = size;
   if (!geo.attributes.color) { const c = new Float32Array(geo.attributes.position.count * 3).fill(.75); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
@@ -342,7 +342,7 @@ function updateThreads() {
   });
   bridges.geometry.attributes.position.needsUpdate = true;
 }
-/* the readings, by themselves: as you travel, a rock near you loosens into fragments, or wholly into dust, and closes again.
+/* the readings, by themselves: the cenote is whole, then fragments, then dust, and whole again, always one at a time.
    Where the stone is not drawn its dust stays, in the rock's own colours, so a reading never looks like a hole: a hole that someone
    left has nothing in it. The net of white lines is not among them; it stays only in the hidden controls. */
 const LECTURA = { entera: 0, fragmentos: .47, puntos: 1 };
@@ -358,25 +358,21 @@ function prepararDisolver(s) { // one threshold per triangle, from the same nois
       sh.fragmentShader = 'uniform float corte; varying float vUmbral;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n if (vUmbral ${dir} corte) discard;`); };
     o.material.customProgramCacheKey = () => 'umbral' + dir; o.material.needsUpdate = true;
   }
-  s.disuelve = { corte, va: 0, meta: 'entera', espera: 25 + 50 * h3(s.seed, 4, 2), ultima: h3(s.seed, 8, 1) < .5 ? 'puntos' : 'fragmentos' };
+  s.disuelve = { corte, va: lectura.va, mano: false };
 }
-function disolver(s, k) { // the far "tal vez" rocks, and the hidden "puntos" reading, are always all dust
-  const solo = s.quizas || mode === 'points'; s.disuelve.corte.value = solo ? 1 : k; if (mode === 'sola' && !s.quizas) s.views.points.visible = k > 0;
+function disolver(s, k) {
+  s.disuelve.corte.value = mode === 'sola' ? k : (s.quizas || mode === 'points') ? 1 : 0; if (mode === 'sola') { s.views.points.visible = k > 0; s.views.full.visible = k < 1; }
 }
-const _antes = new THREE.Vector3(); let paso = 0;
-function lecturas(dt) {
-  const v = camera.position.distanceTo(_antes) / Math.max(dt, .001); _antes.copy(camera.position); paso += (Math.min(1, v / 2.5) - paso) * Math.min(1, dt * 2);
-  if (mode !== 'sola') return; const viaje = dt * (.2 + 1.6 * paso); // time passes slowly for the readings while you stay still, faster as you travel
-  const cerca = slots.filter(s => s.disuelve && !s.quizas && s.group.position.distanceTo(camera.position) < s.size * .5 + 30), abiertas = cerca.filter(s => s.disuelve.meta !== 'entera').length;
-  for (const s of slots) { const d = s.disuelve; if (!d || s.quizas) continue;
-    if (frote?.s === s || (enMano?.s === s && !enMano.se)) { d.meta = 'entera'; d.espera = Math.max(d.espera, 20); } // under the hand the rock is whole
-    else if (d.meta !== 'entera') { if ((d.espera -= viaje) <= 0) { d.meta = 'entera'; d.espera = 40 + 50 * Math.random(); } }
-    else if (cerca.includes(s) && (d.espera = Math.max(0, d.espera - viaje)) === 0 && abiertas < Math.max(1, Math.ceil(cerca.length / 3)) && !lecturas.turno) { d.meta = d.ultima = d.ultima === 'puntos' ? 'fragmentos' : 'puntos'; d.espera = 16 + 14 * Math.random(); lecturas.turno = 4; }
-    const m = LECTURA[d.meta], rapido = frote?.s === s ? 6 : 1; d.va = m > d.va ? Math.min(m, d.va + dt * .1) : Math.max(m, d.va - dt * .1 * rapido); disolver(s, d.va); }
-  lecturas.turno = Math.max(0, (lecturas.turno || 0) - dt); // never two at the same moment
+const CICLO = ['entera', 'fragmentos', 'puntos']; const lectura = { i: 0, t: 0, desde: 0, va: 0 };
+function lecturas(dt) { // the whole cenote turns together, one reading at a time: every "cada" seconds it passes softly to the next
+  if (mode !== 'sola') return; const L = lectura, C = cfg.lecturas; if (start.style.display !== 'none' && !start.classList.contains('hunde')) return; // it waits for the visitor to come in
+  if ((L.t += dt) >= Math.max(C.cada, C.cambio + 2)) { L.t = 0; L.desde = L.va; L.i = (L.i + 1) % CICLO.length; L.cambia = true; }
+  const u = L.cambia ? Math.min(1, L.t / Math.max(.1, C.cambio)) : 1; L.va = L.desde + (LECTURA[CICLO[L.i]] - L.desde) * u * u * (3 - 2 * u);
+  for (const s of slots) { const d = s.disuelve; if (!d) continue; const mano = frote?.s === s || (enMano?.s === s && !enMano.se), m = mano ? 0 : L.va; // under the hand the rock is whole
+    d.va = mano || d.mano ? d.va + (m - d.va) * Math.min(1, dt * 3) : m; if (mano) d.mano = true; else if (Math.abs(d.va - m) < .01) d.mano = false; disolver(s, d.va); }
 }
 function applyMode() {
-  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = s.quizas ? k === 'points' : (k === mode) || (k === 'full' && mode === 'sola') || (k === 'net' && mode === 'frag');
+  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = s.quizas && mode !== 'sola' ? k === 'points' : (k === mode) || (k === 'full' && mode === 'sola') || (k === 'net' && mode === 'frag');
   for (const s of slots) if (s.disuelve) disolver(s, mode === 'sola' ? s.disuelve.va : 0);
 }
 // no generated stand-in caves here: only the real scans appear, so nothing can be mistaken for them
@@ -929,7 +925,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, suavidad: 1.5, semilla: 1, flota: 1, hilos: 1, forma: { figura: 0, espacio: 1.6, pliegue: 1, altura: 1, desorden: 1 }, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, suavidad: 1.5, semilla: 1, lecturas: { cada: 30, cambio: 6 }, flota: 1, hilos: 1, forma: { figura: 0, espacio: 1.6, pliegue: 1, altura: 1, desorden: 1 }, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -946,6 +942,7 @@ function renderPanel() {
     <div class="hd">extracción</div><div class="s"><div class="note">Ensayo: ver el cenote como quedará. No toca lo que la gente se ha llevado.</div>
       <button data-vacio="real">lo real</button><button data-vacio="10">10 %</button><button data-vacio="50">50 %</button><button data-vacio="90">90 %</button><button data-vacio="100">100 %</button>
       <div class="note" id="sPz"></div><button id="sVaciar">devolver todas las piezas</button></div>
+    <div class="hd">lecturas que cambian solas</div><div class="s">${slider('lecturas.cada', 'cada (s)', 10, 180, 5)}${slider('lecturas.cambio', 'cambio (s)', 1, 20, 1)}</div>
     <div class="hd">oscuridad</div><div class="s">${slider('oscuridad', 'donde no toca la luz', 0, 1, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
     <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
@@ -1132,7 +1129,7 @@ function frame() {
   moveCamera(dt, t); camera.updateMatrixWorld();
   // the lantern points where the cursor is
   lampAim.lerp(cursorRay().clone().transformDirection(camera.matrixWorldInverse), .15);
-  lamp.target.position.copy(lampAim);
+  lamp.target.position.copy(lampAim).multiplyScalar(9); // it is held a little to one side, so it aims at a point some way off, or the beam would miss the cursor
   updateSound(dt);
   const sunOn = luces.sun, lampOn = luces.lamp, fondo = lampOn ? .65 : 1; // with the lantern lit, the sun leaves the shadows darker, so there is something to discover
   lamp.angle = cfg.luz.apertura * Math.PI / 180; lamp.penumbra = cfg.luz.suavidad;
