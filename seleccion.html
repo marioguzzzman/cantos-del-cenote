@@ -42,6 +42,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const KEY = 'cantos-del-cenote:seleccion';
@@ -68,7 +69,7 @@ async function load(name) { // same trick as the main page: unpack the buffer an
   dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.length, true);
   dv.setUint32(12, jl, true); dv.setUint32(16, 0x4E4F534A, true); glb.fill(0x20, 20, 20 + jl); glb.set(jb, 20);
   dv.setUint32(20 + jl, bl, true); dv.setUint32(24 + jl, 0x004E4942, true); glb.set(bin, 28 + jl);
-  const g = (await new GLTFLoader().parseAsync(glb.buffer, 'modelos/')).scene;
+  const g = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(glb.buffer, 'modelos/')).scene;
   const box = new THREE.Box3().setFromObject(g), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
   const k = 2.6 / Math.max(s.x, s.y, s.z), wrap = new THREE.Group(); g.position.sub(c); wrap.add(g); wrap.scale.setScalar(k);
   g.traverse(o => { if (o.isMesh) { o.material.side = THREE.DoubleSide; if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals(); } });
@@ -96,7 +97,7 @@ function mark(v) { const n = names[i]; if (pick[n] === v) delete pick[n]; else p
 document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => mark(b.dataset.v));
 $('prev').onclick = () => go(i - 1); $('next').onclick = () => go(i + 1);
 $('copy').onclick = () => { const t = JSON.stringify(pick, null, 2); navigator.clipboard?.writeText(t).catch(() => {}); $('out').textContent = 'Copiado. Si quieres que sea la selección de todos, pégalo en modelos/seleccion.json.\n' + t; };
-$('back').onclick = () => { if (history.length > 1) history.back(); else location.href = 'todos.html'; };
+$('back').onclick = () => { if (history.length > 1) history.back(); else location.href = 'index.html'; };
 $('clear').onclick = () => { pick = {}; save(); strip(); $('out').textContent = ''; };
 addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(i + 1); else if (e.key === 'ArrowLeft') go(i - 1); else if (e.key === '1') mark('si'); else if (e.key === '2') mark('tal'); else if (e.key === '3') mark('no'); });
 
