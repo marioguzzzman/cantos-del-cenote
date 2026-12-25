@@ -100,7 +100,7 @@ $('back').onclick = () => { if (history.length > 1) history.back(); else locatio
 $('clear').onclick = () => { pick = {}; save(); strip(); $('out').textContent = ''; };
 addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(i + 1); else if (e.key === 'ArrowLeft') go(i - 1); else if (e.key === '1') mark('si'); else if (e.key === '2') mark('tal'); else if (e.key === '3') mark('no'); });
 
-fetch('modelos/lista.json').then(r => r.json()).then(l => { names = l; go(0); }).catch(() => $('name').textContent = 'no se pudo leer modelos/lista.json');
+Promise.all([fetch('modelos/lista.json').then(r => r.json()), fetch('modelos/seleccion.json').then(r => r.ok ? r.json() : {}).catch(() => ({}))]).then(([l, file]) => { names = l; pick = Object.assign({}, file, pick); go(0); }).catch(() => $('name').textContent = 'no se pudo leer modelos/lista.json');
 (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
 </script>
 </body>
