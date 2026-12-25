@@ -635,7 +635,7 @@ function showEmitters() { // ?debug=sonido draws the sound sources
 function nearest(list, from) { let best = Infinity, at = null; for (const v of list) { const d = v.distanceToSquared(from); if (d < best) { best = d; at = v; } } return [Math.sqrt(best), at]; }
 
 /* ---------- sound: a cave that echoes, water near the blue, a chant near the stalactites ---------- */
-let AC = null, send, bed, water, chant, master, jungle, vib = [], lenta, granos, cantos;
+let AC = null, sala = null, send, bed, water, chant, master, jungle, vib = [], lenta, granos, cantos;
 const noiseBuf = sec => { const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
 const loopNoise = (sec = 4) => { const n = AC.createBufferSource(); n.buffer = noiseBuf(sec); n.loop = true; n.start(); return n; };
 const filt = (type, f, Q = 1) => { const b = AC.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = Q; return b; };
@@ -655,10 +655,14 @@ function audio() {
   const len = AC.sampleRate * 6.5, ir = AC.createBuffer(2, len, AC.sampleRate);
   for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0;
     for (let i = 0; i < len; i++) { lp += ((Math.random() * 2 - 1) - lp) * (.5 - .42 * i / len); d[i] = lp * Math.pow(1 - i / len, 2.2) * 1.6; } }
-  const rev = AC.createConvolver(); rev.buffer = ir; rev.connect(gain(.75)).connect(master);
-  send = gain(1); send.connect(rev);
+  const rev = AC.createConvolver(); rev.buffer = ir; const larga = gain(.75); rev.connect(larga).connect(master);
+  // the same cave with fewer walls: a short, dry room. As the rock is taken, the long echo gives way to this one, and then to nothing
+  const l2 = Math.floor(AC.sampleRate * .7), ir2 = AC.createBuffer(2, l2, AC.sampleRate); for (let ch = 0; ch < 2; ch++) { const a = ir.getChannelData(ch), b = ir2.getChannelData(ch); for (let i = 0; i < l2; i++) b[i] = a[i] * Math.pow(1 - i / l2, 2.5); }
+  const rev2 = AC.createConvolver(); rev2.buffer = ir2; const corta = gain(0); rev2.connect(corta).connect(master);
+  sala = { larga, corta, rebotes: [] };
+  send = gain(1); send.connect(rev); send.connect(rev2);
   for (const [t, fbk, pan] of [[.31, .35, -.6], [.57, .3, .5], [1.13, .25, -.1]]) { // echoes
-    const dl = AC.createDelay(2); dl.delayTime.value = t; const fb = gain(fbk), lp = filt('lowpass', 1800), sp = new StereoPannerNode(AC, { pan });
+    const dl = AC.createDelay(2); dl.delayTime.value = t; const fb = gain(fbk); sala.rebotes.push([fb, fbk]); const lp = filt('lowpass', 1800), sp = new StereoPannerNode(AC, { pan });
     send.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(sp).connect(gain(.5)).connect(master); lp.connect(gain(.3)).connect(rev);
   }
   // bed: inside, almost silence. Only the low breath of the cave and a hush of air
@@ -761,7 +765,7 @@ const _fw = new THREE.Vector3(), _up = new THREE.Vector3();
    Closed places (rock on many sides) bring silence, the cave's breath and more echo; open places bring the chants and the jungle;
    near the stalactites, their vibrations; near the blue, the water. Drops fall everywhere and don't take a turn. */
 const ROTATING = ['vibra', 'lenta', 'granos', 'canto', 'cantos', 'selva', 'azul', 'fondo'];
-const act = Object.fromEntries(ROTATING.map(k => [k, 0])), zone = { closed: 0, open: 1, tips: 0, blue: 0, inside: 0 };
+const act = Object.fromEntries(ROTATING.map(k => [k, 0])), zone = { closed: 0, open: 1, tips: 0, blue: 0, inside: 0, pared: 1 };
 let zoneT = 0, rotT = 0, playing = [], lastLead = '';
 const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[1,1,1],[1,1,-1],[1,-1,1],[1,-1,-1],[-1,1,1],[-1,1,-1],[-1,-1,1],[-1,-1,-1]].map(a => new THREE.Vector3(...a).normalize());
 const affinity = {
@@ -771,6 +775,9 @@ const affinity = {
 function measureZone(cp) {
   const hit = new Set(), dir = new THREE.Vector3(); // in how many of 14 directions is there rock within 9 units
   for (const v of emit.body) { if (v.distanceToSquared(cp) > 81) continue; dir.subVectors(v, cp).normalize(); let best = -2, bi = 0; DIRS.forEach((u, i) => { const c = u.dot(dir); if (c > best) { best = c; bi = i; } }); hit.add(bi); }
+  let hay = 0, hubo = 0; // of the walls that stood around here, how many are left: they are what makes the cenote resonate
+  for (const s of slots) for (const v of s.body || []) { const d = v.distanceToSquared(cp); if (d > 484) continue; const w = 1 / (9 + d); hubo += w; if (!s.pz || !s.pz.fuera[s.pz.de[v.tri]]) hay += w; }
+  zone.pared = hubo ? hay / hubo : 1 - piezas.fuera / TOTAL;
   zone.closed = hit.size / 14; zone.open = 1 - zone.closed;
   zone.tips = emit.tips.length ? near01(nearest(emit.tips, cp)[0], 3, 16) : 0;
   zone.blue = emit.water.length ? near01(nearest(emit.water, cp)[0], 2, 14) : 0;
@@ -826,7 +833,9 @@ function updateSound(dt) {
   // far from the rock: the jungle. Inside: silence, drops, echo
   const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
   jungle.gain.setTargetAtTime(.9 * (1 - inside) * vida * on('selva'), t, tc(1.2)); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, tc(1.2));
-  send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, tc(.8)); // closed places echo more
+  const w = zone.pared; send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco * w, t, tc(.8)); // closed places echo more, and only while there are walls
+  sala.larga.gain.setTargetAtTime(.75 * w * w, t, tc(.8)); sala.corta.gain.setTargetAtTime(.9 * w * (1 - w), t, tc(.8)); // fewer walls, a shorter echo
+  for (const [g, k] of sala.rebotes) g.gain.setTargetAtTime(k * w, t, tc(.8));
   if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside) * act.selva) birdCall((1 - inside) * vida * cfg.selva.vol);
   if (cfg.gotas.on && Math.random() < dt * vida * cfg.gotas.cantidad / 60 * (.3 + .7 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), (.4 + .6 * inside) * cfg.gotas.vol);
   if (cfg.azul.on && kw > .05 && Math.random() < dt * cfg.azul.cantidad / 60 * kw * act.azul) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, (.6 + .6 * kw) * cfg.azul.vol); }
@@ -861,7 +870,7 @@ function scratch(at, vol) { // a hand rubbing rock: grains of friction, a little
 }
 // touching the rock: a scratch where the cursor meets the rock; near a stalactite, its recorded vibration answers softly
 const touch = () => {
-  if (!cfg.tocar.on || !AC) return;
+  if (!cfg.tocar.on || !AC || piezas.fuera >= TOTAL) return; // nothing left to touch
   caster.setFromCamera(new THREE.Vector2(mx, my), camera);
   const hit = caster.intersectObjects(slots.map(x => x.group), true).find(h => h.object.visible && !h.object.isLine);
   const at = hit ? hit.point : camera.position.clone().add(cursorRay().clone().multiplyScalar(4));
