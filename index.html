@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cantos del cenote · todos los modelos</title>
+<title>Cantos del cenote</title>
 <meta name="claude:search" content="Un espacio 3D navegable en primera persona con dos escaneos fotogramétricos reales de un cenote de Tulum (un techo y una columna) flotando en la oscuridad. El visitante gira, desplaza y acerca la escena con el ratón como en un programa 3D, ilumina con una linterna que sigue al cursor o con un haz de sol cenital, cambia entre cuatro modos de navegación (orbitar, flotar, apuntar, deriva), y ajusta la linterna y las capas de sonido (gotas, agua, canto, selva) en un panel, y cambia la lectura de los escaneos entre malla completa, fragmentos, puntos y red. Prueba de arte web inmersiva, tipo exploración onírica de cenotes.">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
@@ -21,11 +21,19 @@
   }
   button.on { border-color: #d8d0bf; color: #fff4dc; }
   .hint { opacity: .6; margin-top: 6px; }
+  /* the entrance: black, the title, the question. On click the letters sink into the dark */
   #start {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
-    color: #d8d0bf; font: italic 20px Georgia, serif; background: rgba(0,0,0,.55); cursor: pointer; text-align: center;
+    color: #d8d0bf; font: italic 26px Georgia, serif; background: #000; cursor: pointer; text-align: center;
+    transition: background-color 3s ease 1.2s;
   }
-  #start small { font-size: 13px; font-style: normal; opacity: .7; margin-top: 10px; max-width: 420px; line-height: 1.5; }
+  #start .q { font-size: 15px; opacity: .65; margin-top: 16px; letter-spacing: .02em; }
+  #start .l { display: inline-block; white-space: pre; transition: transform 2.4s cubic-bezier(.5,0,.9,.6), filter 2.4s, opacity 2.4s; }
+  #start.hunde { background: rgba(0,0,0,0); pointer-events: none; }
+  #start.hunde .l { transform: translateY(70px) scale(.9); filter: blur(7px); opacity: 0; }
+  #start .carga { position: absolute; bottom: 28px; font: 11px Georgia, serif; opacity: .35; font-style: normal; }
+  /* visitors see only the cenote; the controls come back with the secret word */
+  body.visitante #ui, body.visitante #snd, body.visitante #msg { display: none; }
   #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #d8d0bf;
     font: italic 20px Georgia, serif; background: rgba(0,0,0,.6); pointer-events: none; }
   #snd { position: fixed; top: 14px; right: 16px; max-height: calc(100vh - 28px); overflow-y: auto; color: #b9b2a3; font: 13px/1.5 Georgia, "Times New Roman", serif; background: rgba(8,7,6,.86);
@@ -46,16 +54,16 @@
 } }
 </script>
 </head>
-<body>
+<body class="visitante">
 <div id="msg"></div>
 <details id="snd"><summary>ajustes</summary><div id="sndBody"></div></details>
 <div id="ui">
-  <h1>Cantos del cenote · todos los modelos</h1>
+  <h1>Cantos del cenote</h1>
   <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
   <div class="row"><span>lectura</span><button data-m="full">malla</button><button data-m="frag" class="on">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
   <div class="hint">Teclas 1 a 4 para cambiar la navegación: orbitar, flotar, apuntar, deriva. Un clic corto toca la roca, y la linterna sigue al ratón. La navegación, la linterna y el sonido se ajustan en el panel «ajustes», arriba a la derecha. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
 </div>
-<div id="start">Entrar al cenote<small>Todos los modelos de fotogrametría del cenote juntos, a su tamaño real, flotando alrededor tuyo. Se recorre con el ratón. Mejor con audífonos.</small></div>
+<div id="start"><div class="t">Cantos del cenote</div><div class="q">¿Quién habla por el cenote?</div><div class="carga"></div></div>
 <div id="drop">suelta los escaneos</div>
 <script type="module">
 import * as THREE from 'three';
@@ -67,7 +75,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const msg = t => { document.getElementById('msg').textContent = t; };
+const msg = t => { document.getElementById('msg').textContent = t; const c = document.querySelector('#start .carga'); if (c) c.textContent = /cargando/.test(t) ? t : ''; };
 
 /* ---------- renderer, scene, camera ---------- */
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -786,7 +794,24 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 const start = document.getElementById('start');
-start.addEventListener('click', () => { audio(); start.style.display = 'none'; });
+for (const el of start.querySelectorAll('.t, .q')) el.innerHTML = [...el.textContent].map(ch => `<span class="l">${ch}</span>`).join('');
+start.querySelectorAll('.l').forEach(l => l.style.transitionDelay = (Math.random() * 1.3).toFixed(2) + 's'); // each letter sinks in its own time
+start.addEventListener('click', () => { audio(); start.classList.add('hunde'); setTimeout(() => start.style.display = 'none', 5000); }, { once: true });
+
+/* the controls are hidden from visitors. Typing the secret word anywhere shows or hides them again (remembered in this browser).
+   The code is public, so only a hash of the word is kept here. To change it: echo -n "palabra" | sha256sum, and paste the result. */
+const CLAVE = '85cd40bd01432c39a2f70abf522eb0618605545be2c5cb36dd1eed35d30bf780', AJ = 'cantos-del-cenote:ajustes';
+const showControls = on => { document.body.classList.toggle('visitante', !on); try { on ? localStorage.setItem(AJ, '1') : localStorage.removeItem(AJ); } catch (e) {} };
+try { if (localStorage.getItem(AJ) === '1') document.body.classList.remove('visitante'); } catch (e) {}
+let typed = '';
+addEventListener('keydown', async e => {
+  if (e.key.length !== 1 || e.target.closest?.('input, textarea')) return;
+  typed = (typed + e.key.toLowerCase()).slice(-40);
+  for (let i = 0; i < typed.length; i++) { // any ending of what was typed may be the word
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(typed.slice(i)));
+    if ([...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('') === CLAVE) { typed = ''; showControls(document.body.classList.contains('visitante')); return; }
+  }
+});
 const cv = renderer.domElement, aim = e => { mx = e.clientX / innerWidth * 2 - 1; my = -(e.clientY / innerHeight) * 2 + 1; };
 const controls = new OrbitControls(camera, cv);
 Object.assign(controls, { enableDamping: true, dampingFactor: .08, screenSpacePanning: true, zoomToCursor: true, rotateSpeed: .55, panSpeed: .9, zoomSpeed: .9, minDistance: .3, maxDistance: 90 });
