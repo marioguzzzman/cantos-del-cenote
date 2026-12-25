@@ -182,18 +182,52 @@ function netObj(g, size) { // sparse vertices joined to near neighbours: the sca
 }
 
 /* ---------- slots: two scans floating apart in the dark ---------- */
-/* all the models: each keeps its real size (times SCALE) and floats on a loose shell around the centre, turned at random,
-   so there is no up or down. Their neighbours overlap a little, and threads of light join each one to the nearest two. */
-const SCALE = 6, CENTER = new THREE.Vector3(0, 0, 0), slots = [];
-let MANY = true;
-function layout(names) {
-  const n = names.length, R = 6 * Math.sqrt(n) + 10, golden = Math.PI * (3 - Math.sqrt(5));
-  names.forEach((name, i) => {
-    const y = 1 - (i + .5) / n * 2, r = Math.sqrt(1 - y * y), th = golden * i, jit = .75 + h3(i, 3, 9) * .5;
-    slots.push({ name, kind: /columna/.test(name) ? 'columna' : /techo/.test(name) ? 'techo' : 'otro',
-      pos: new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r).multiplyScalar(R * jit),
-      rot: new THREE.Euler(h3(i, 1, 1) * 6.283, h3(i, 2, 2) * 6.283, h3(i, 3, 3) * 6.283), group: new THREE.Group(), seed: 1.3 + i * .37 });
-  });
+/* all the models: each keeps its real size (times SCALE). They hang along a closed path that knots and folds back
+   on itself, like flooded galleries that cross over and under each other, so there is no up or down and no single view
+   of the whole. A seed draws the path; the same seed always gives the same labyrinth. "tal vez" models float farther
+   out, only as points. Threads of glass join each model to the next along the path and to whatever passes nearby. */
+const SCALE = 6, CENTER = new THREE.Vector3(0, 0, 0), slots = [], SPACING = 10;
+let MANY = true, SIZES = {};
+let pick = {}; try { pick = JSON.parse(localStorage.getItem('cantos-del-cenote:seleccion') || '{}'); } catch (e) {}
+function rng(seed) { let a = seed >>> 0 || 1; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function knot(seed) { // three sums of sines with whole-number frequencies: a closed curve that tangles with itself
+  const r = rng(seed * 7919 + 1), f = () => 1 + Math.floor(r() * 3), g = () => 2 + Math.floor(r() * 4), ph = () => r() * 6.283;
+  const P = [0, 1, 2].map(() => [f(), ph(), g(), ph(), .45 + r() * .4]);
+  return u => { const t = u * 6.283; return new THREE.Vector3(...P.map(([a, p, b, q, w]) => Math.sin(a * t + p) + w * Math.sin(b * t + q))); };
+}
+function placements(sizes, seed) { // spread along the knot so that neighbours just overlap, whatever their size
+  const n = sizes.length, gaps = sizes.map((z, j) => .5 * (z + sizes[(j + 1) % n]) * SCALE * .6), total = gaps.reduce((a, b) => a + b, 0);
+  const k = knot(seed), M = 3000, pts = [], acc = [0];
+  for (let i = 0; i <= M; i++) { pts.push(k(i / M)); if (i) acc.push(acc[i - 1] + pts[i].distanceTo(pts[i - 1])); }
+  const scale = total / acc[M], out = []; let want = 0;
+  for (let j = 0; j < n; j++) { let i = 1; while (i < M && acc[i] * scale < want) i++; out.push({ p: pts[i].clone().multiplyScalar(scale), d: pts[Math.min(M, i + 1)].clone().sub(pts[i - 1]).normalize() }); want += gaps[j]; }
+  return out;
+}
+function layout(names) { // fills slots once; arrange() moves them
+  names.forEach((name, i) => slots.push({ name, kind: /columna/.test(name) ? 'columna' : /techo/.test(name) ? 'techo' : 'otro',
+    pos: new THREE.Vector3(), rot: new THREE.Euler(), group: new THREE.Group(), seed: 1.3 + i * .37, quizas: pick[name] === 'tal' }));
+  arrange(false);
+}
+function arrange(move) {
+  const seed = cfg.semilla, r = rng(seed * 31 + 5), main = slots.filter(x => !x.quizas), maybe = slots.filter(x => x.quizas);
+  const order = main.map(x => [r(), x]).sort((a, b) => a[0] - b[0]).map(e => e[1]), pl = placements(order.map(x => SIZES[x.name] || 3), seed);
+  const set = (x, p) => { x.pos.copy(p); x.rot.set(r() * 6.283, r() * 6.283, r() * 6.283); };
+  order.forEach((x, j) => { const side = new THREE.Vector3(r() - .5, r() - .5, r() - .5).cross(pl[j].d).setLength(r() * 2.5); set(x, pl[j].p.clone().add(side)); x.order = j; });
+  maybe.forEach(x => { const j = Math.floor(r() * pl.length), out = new THREE.Vector3(r() - .5, r() - .5, r() - .5).cross(pl[j].d).setLength((SIZES[x.name] || 3) * SCALE * .5 + 14 + r() * 10); set(x, pl[j].p.clone().add(out)); x.order = -1; });
+  CENTER.set(0, 0, 0); slots.forEach(x => CENTER.add(x.pos)); CENTER.divideScalar(Math.max(1, slots.length));
+  if (move) { // shift the sound sources with their rock, then rethread
+    for (const x of slots) { if (!x.views) continue; x.group.updateMatrixWorld(true); const old = x.group.matrixWorld.clone().invert();
+      x.group.position.copy(x.pos); x.group.rotation.copy(x.rot); x.group.updateMatrixWorld(true); const T = x.group.matrixWorld.clone().multiply(old);
+      for (const k of ['water', 'chant', 'body']) (x[k] || []).forEach(v => v.applyMatrix4(T)); }
+    emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []); emit.body = slots.flatMap(x => x.body || []);
+    emit.tips = slots.filter(x => x.kind === 'techo').flatMap(x => x.chant || []); emit.column = slots.filter(x => x.kind === 'columna').flatMap(x => x.chant || []);
+    buildBridges(); startView();
+  }
+}
+function startView() { // stand on the path between the first two models, facing along it
+  const a = slots.find(x => x.order === 0), b = slots.find(x => x.order === 1); if (!a || !b) return;
+  const mid = a.pos.clone().lerp(b.pos, .5), away = mid.clone().sub(CENTER).setLength(Math.max(SIZES[a.name] || 3, SIZES[b.name] || 3) * SCALE * .9);
+  camera.position.copy(mid).add(away); controls.target.copy(mid); controls.update();
 }
 let mode = 'frag';
 function setScan(slot, geo, size, mat = meshMat) {
@@ -215,29 +249,64 @@ function setScan(slot, geo, size, mat = meshMat) {
   if (s.rot) s.group.rotation.copy(s.rot);
   scene.add(s.group); applyMode(); findEmitters(slot, tri, size);
 }
-/* threads between scans: each node of one scan reaches for the nearest node of the other */
-let bridges = null;
+/* threads between scans, made of glass: each one sags a little, is almost clear, and catches the light: a slow
+   glint runs along it, and it shines where the lantern points. They follow the rocks as they float. */
+let bridges = null, threads = [];
+const threadMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: { time: { value: 0 }, lampDir: { value: new THREE.Vector3(0, 0, -1) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunK: { value: 0 }, glow: { value: 1 } },
+  vertexShader: `attribute float along; attribute float phase; varying float vA; varying float vP; varying vec3 vW;
+    void main() { vA = along; vP = phase; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float time; uniform vec3 lampDir; uniform vec3 sunDir; uniform float sunK; uniform float glow; varying float vA; varying float vP; varying vec3 vW;
+    void main() {
+      vec3 v = vW - cameraPosition; float d = length(v); v /= d;
+      vec3 tint = mix(vec3(.55, .8, .85), vec3(.75, .7, .95), .5 + .5 * sin(vP * 6.283 + vA * 3.));
+      float base = .05 + .03 * sin(vA * 18. + vP * 40. + time * .6);
+      float glint = pow(max(0., sin(vA * 6.283 - time * .35 + vP * 6.283)), 30.) * .55;
+      float lamp = pow(max(0., dot(v, lampDir)), 60.) * 1.4;
+      float sun = sunK * pow(max(0., dot(v, -sunDir) * .5 + .5), 8.) * .25;
+      float k = (base + glint + lamp + sun) * glow * exp(-d * .018) * smoothstep(0., .08, vA) * smoothstep(1., .92, vA);
+      gl_FragColor = vec4(tint * k, 1.);
+    }` });
+const SEG = 9;
 function buildBridges() {
-  if (bridges) { scene.remove(bridges); bridges.geometry.dispose(); bridges = null; }
-  const ready = slots.filter(x => x.views), seg = [], col = [], done = new Set();
-  const world = s => { if (s._w) return s._w; s.group.updateMatrixWorld(true); const pa = s.views.net.children[1].geometry.attributes.position, out = [];
-    for (let i = 0; i < pa.count; i += 2) out.push(new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(s.group.matrixWorld)); return (s._w = out); };
-  for (const a of ready) {
-    const near = ready.filter(b => b !== a).sort((x, y) => x.pos.distanceTo(a.pos) - y.pos.distanceTo(a.pos)).slice(0, 2);
-    for (const b of near) {
-      const key = [a.name, b.name].sort().join('|'); if (done.has(key)) continue; done.add(key);
-      const A = world(a), B = world(b), pairs = [];
-      for (const p of A) { let best = Infinity, q = null; for (const r of B) { const d = p.distanceToSquared(r); if (d < best) { best = d; q = r; } } pairs.push([best, p, q]); }
-      pairs.sort((x, y) => x[0] - y[0]);
-      pairs.slice(0, 60).forEach(([d, p, q], i) => { seg.push(p.x, p.y, p.z, q.x, q.y, q.z); const k = 1 - i / 60; col.push(k, k * .93, k * .8, k * .5, k * .9, k * .95); });
-    }
+  if (bridges) { scene.remove(bridges); bridges.geometry.dispose(); bridges = null; } threads = [];
+  const ready = slots.filter(x => x.views && !x.quizas); if (ready.length < 2) return;
+  const local = x => { if (x._l) return x._l; const pa = x.views.net.children[1].geometry.attributes.position, out = [];
+    for (let i = 0; i < pa.count; i += 2) out.push(new THREE.Vector3().fromBufferAttribute(pa, i)); return (x._l = out); };
+  const pairs = new Set(), add = (a, b) => { if (a !== b) pairs.add([a, b].sort((x, y) => x.order - y.order).map(x => slots.indexOf(x)).join('|')); };
+  const byOrder = [...ready].sort((a, b) => a.order - b.order);
+  byOrder.forEach((a, j) => { add(a, byOrder[(j + 1) % byOrder.length]); // the path, closed on itself
+    const near = byOrder.filter(b => b !== a && Math.abs(b.order - a.order) > 1).sort((x, y) => x.pos.distanceTo(a.pos) - y.pos.distanceTo(a.pos))[0];
+    if (near && near.pos.distanceTo(a.pos) < SPACING * 1.8) add(a, near); }); // and where the path folds back close to itself
+  const r = rng(cfg.semilla + 77);
+  for (const key of pairs) {
+    const [ia, ib] = key.split('|').map(Number), A = slots[ia], B = slots[ib];
+    A.group.updateMatrixWorld(true); B.group.updateMatrixWorld(true);
+    const la = local(A), lb = local(B), wb = lb.map(v => v.clone().applyMatrix4(B.group.matrixWorld)), cand = [];
+    for (let i = 0; i < la.length; i += 2) { const w = la[i].clone().applyMatrix4(A.group.matrixWorld); let best = Infinity, q = -1;
+      for (let j = 0; j < wb.length; j++) { const dd = w.distanceToSquared(wb[j]); if (dd < best) { best = dd; q = j; } } cand.push([best, i, q]); }
+    cand.sort((x, y) => x[0] - y[0]);
+    for (const [dd, i, q] of cand.slice(0, 34)) threads.push({ A, B, pa: la[i], pb: lb[q], sag: new THREE.Vector3(r() - .5, r() - .5, r() - .5).multiplyScalar(Math.sqrt(dd) * .35), phase: r() });
   }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  bridges = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false }));
-  scene.add(bridges);
+  const n = threads.length * SEG * 2, g = new THREE.BufferGeometry(), along = new Float32Array(n), phase = new Float32Array(n);
+  threads.forEach((th, i) => { for (let s = 0; s < SEG; s++) { const o = (i * SEG + s) * 2; along[o] = s / SEG; along[o + 1] = (s + 1) / SEG; phase[o] = phase[o + 1] = th.phase; } });
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('along', new THREE.BufferAttribute(along, 1)); g.setAttribute('phase', new THREE.BufferAttribute(phase, 1));
+  bridges = new THREE.LineSegments(g, threadMat); bridges.frustumCulled = false; scene.add(bridges); updateThreads();
+}
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _m = new THREE.Vector3();
+function updateThreads() {
+  if (!bridges) return; const P = bridges.geometry.attributes.position.array;
+  threads.forEach((th, i) => {
+    _a.copy(th.pa).applyMatrix4(th.A.group.matrixWorld); _b.copy(th.pb).applyMatrix4(th.B.group.matrixWorld); _m.addVectors(_a, _b).multiplyScalar(.5).add(th.sag);
+    let o = i * SEG * 6, px = _a.x, py = _a.y, pz = _a.z;
+    for (let s = 1; s <= SEG; s++) { const u = s / SEG, k0 = (1 - u) * (1 - u), k1 = 2 * u * (1 - u), k2 = u * u;
+      const x = k0 * _a.x + k1 * _m.x + k2 * _b.x, y = k0 * _a.y + k1 * _m.y + k2 * _b.y, z = k0 * _a.z + k1 * _m.z + k2 * _b.z;
+      P[o++] = px; P[o++] = py; P[o++] = pz; P[o++] = x; P[o++] = y; P[o++] = z; px = x; py = y; pz = z; }
+  });
+  bridges.geometry.attributes.position.needsUpdate = true;
 }
 function applyMode() {
-  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = (k === mode) || (k === 'net' && mode === 'frag');
+  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = s.quizas ? k === 'points' : (k === mode) || (k === 'net' && mode === 'frag');
 }
 // no generated stand-in caves here: only the real scans appear, so nothing can be mistaken for them
 sun.target.position.copy(CENTER); shaft.position.set(CENTER.x, 18, CENTER.z);
@@ -311,11 +380,15 @@ async function loadURL(url, slot, label) {
   } catch (e) { console.error(e); msg(`no se pudo cargar ${label}: ${e.message || e}`); return false; }
 }
 if (location.protocol === 'file:') msg('Abierto con doble clic, el navegador no deja leer los escaneos. Ábrelo desde un servidor: en esta carpeta, python3 -m http.server, y entra a http://localhost:8000');
-else fetch('modelos/lista.json').then(r => r.json()).then(async names => { // load them three at a time, then thread them together
-  layout(names); let next = 0, done = 0;
+else Promise.all([fetch('modelos/lista.json').then(r => r.json()), fetch('modelos/seleccion.json').then(r => r.ok ? r.json() : {}).catch(() => ({})), fetch('modelos/tamanos.json').then(r => r.json()).catch(() => ({}))]).then(async ([all, file, sz]) => {
+  SIZES = sz;
+  if (!Object.keys(pick).length) pick = file; // what was picked in this browser wins over the shared file
+  const qs = new URLSearchParams(location.search); if (qs.get('semilla')) { cfg.semilla = +qs.get('semilla'); save(); }
+  const names = all.filter(n => pick[n] !== 'no'); // load them three at a time, then thread them together
+  layout(names); startView(); let next = 0, done = 0;
   const worker = async () => { while (next < names.length) { const i = next++; await loadURL(`modelos/${names[i]}.gltf.json`, i, names[i]); msg(`cargando modelos ${++done} de ${names.length}`); } };
   await Promise.all([worker(), worker(), worker()]);
-  buildBridges(); msg(`${names.length} modelos`); setTimeout(() => msg(''), 5000);
+  buildBridges(); msg(`${names.filter(n => pick[n] !== 'tal').length} modelos` + (names.some(n => pick[n] === 'tal') ? ` y ${names.filter(n => pick[n] === 'tal').length} a lo lejos` : '') + `  ·  semilla ${cfg.semilla}`); setTimeout(() => msg(''), 5000);
 }).catch(e => msg('no se pudo leer modelos/lista.json'));
 const drop = document.getElementById('drop');
 addEventListener('dragover', e => { e.preventDefault(); drop.style.display = 'flex'; });
@@ -534,16 +607,23 @@ function rotate() { // draw at most cfg.capas layers at random, weighted by how 
   }
   const now = document.getElementById('sNow'); if (now) now.textContent = 'sonando: gotas' + playing.map(k => ', ' + SOUNDS.find(x => x[0] === k)[1]).join('');
 }
+/* the ear follows the camera a little behind it, never faster than a swimmer, so a quick move
+   doesn't throw the sounds at you: the mix catches up over "suavidad" seconds */
+const ear = new THREE.Vector3(); let earSet = false;
 function updateSound(dt) {
-  if (!AC) return; const t = AC.currentTime, L = AC.listener, cp = camera.position;
+  if (!AC) return; const t = AC.currentTime, L = AC.listener, S = Math.max(.05, cfg.suavidad);
+  if (!earSet) { ear.copy(camera.position); earSet = true; }
+  const step = camera.position.clone().sub(ear).multiplyScalar(1 - Math.exp(-dt / S)), maxStep = dt * 12 / Math.max(.3, S);
+  if (step.length() > maxStep) step.setLength(maxStep);
+  const cp = ear.add(step), tc = x => x * (.4 + S * .6); // level changes stretch with the softness
   camera.getWorldDirection(_fw); _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
   if (L.positionX) { L.positionX.value = cp.x; L.positionY.value = cp.y; L.positionZ.value = cp.z; L.forwardX.value = _fw.x; L.forwardY.value = _fw.y; L.forwardZ.value = _fw.z; L.upX.value = _up.x; L.upY.value = _up.y; L.upZ.value = _up.z; }
   else { L.setPosition(cp.x, cp.y, cp.z); L.setOrientation(_fw.x, _fw.y, _fw.z, _up.x, _up.y, _up.z); }
   const place = (v, list, inner, outer, top) => {
     const [d, at] = nearest(list, cp); if (!at) { v.level.gain.setTargetAtTime(0, t, .5); return 0; }
     const k = near01(d, inner, outer);
-    v.pan.positionX.setTargetAtTime(at.x, t, .4); v.pan.positionY.setTargetAtTime(at.y, t, .4); v.pan.positionZ.setTargetAtTime(at.z, t, .4);
-    v.level.gain.setTargetAtTime(k * top, t, .6); return k;
+    v.pan.positionX.setTargetAtTime(at.x, t, tc(.4)); v.pan.positionY.setTargetAtTime(at.y, t, tc(.4)); v.pan.positionZ.setTargetAtTime(at.z, t, tc(.4));
+    v.level.gain.setTargetAtTime(k * top, t, tc(.6)); return k;
   };
   if (t > zoneT) { measureZone(cp); zoneT = t + .5;
     const lead = ROTATING.filter(k => cfg[k].on).sort((a, b) => affinity[b]() - affinity[a]())[0] || '';
@@ -557,8 +637,8 @@ function updateSound(dt) {
   // each vibration voice sits at one of the three nearest stalactites, so walking among them mixes the cuts
   const byDist = emit.tips.map(v => [v.distanceTo(cp), v]).sort((x, y) => x[0] - y[0]);
   vib.forEach((v, i) => { const e = byDist[i]; if (!e) { v.level.gain.setTargetAtTime(0, t, .5); return; }
-    v.pan.positionX.setTargetAtTime(e[1].x, t, .4); v.pan.positionY.setTargetAtTime(e[1].y, t, .4); v.pan.positionZ.setTargetAtTime(e[1].z, t, .4);
-    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, .6); });
+    v.pan.positionX.setTargetAtTime(e[1].x, t, tc(.4)); v.pan.positionY.setTargetAtTime(e[1].y, t, tc(.4)); v.pan.positionZ.setTargetAtTime(e[1].z, t, tc(.4));
+    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, tc(.6)); });
   place(lenta, emit.tips, 3, 24, .8 * on('lenta'));
   const kg = place(granos, emit.tips, 2, 12, on('granos'));
   if (cfg.granos.on && kg > .02) for (let n = 0, m = cfg.granos.cantidad * dt * kg * act.granos; n < 4 && Math.random() < m - n; n++) grain(granos, 1);
@@ -566,8 +646,8 @@ function updateSound(dt) {
   bed.gain.setTargetAtTime(on('fondo'), t, .5);
   // far from the rock: the jungle. Inside: silence, drops, echo
   const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
-  jungle.gain.setTargetAtTime(.9 * (1 - inside) * on('selva'), t, 1.2); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, 1.2);
-  send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, .8); // closed places echo more
+  jungle.gain.setTargetAtTime(.9 * (1 - inside) * on('selva'), t, tc(1.2)); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, tc(1.2));
+  send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, tc(.8)); // closed places echo more
   if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside) * act.selva) birdCall((1 - inside) * cfg.selva.vol);
   if (cfg.gotas.on && Math.random() < dt * cfg.gotas.cantidad / 60 * (.3 + .7 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), (.4 + .6 * inside) * cfg.gotas.vol);
   if (cfg.azul.on && kw > .05 && Math.random() < dt * cfg.azul.cantidad / 60 * kw * act.azul) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, (.6 + .6 * kw) * cfg.azul.vol); }
@@ -625,7 +705,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, suavidad: 1.5, semilla: 1, flota: 1, hilos: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -638,14 +718,16 @@ function slider(path, label, min, max, step) {
 function renderPanel() {
   let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
     <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
+    <div class="hd">forma</div><div class="s"><button id="sSeed">otra forma</button><span class="note" id="sSeedN"> semilla ${cfg.semilla}</span>${slider('flota', 'flotar', 0, 3, .05)}${slider('hilos', 'hilos de cristal', 0, 3, .05)}</div>
     <div class="hd">oscuridad</div><div class="s">${slider('oscuridad', 'donde no toca la luz', 0, 1, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
     <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
-    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
+    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('suavidad', 'suavidad (s)', 0, 5, .1)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
   for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : (k === 'granos' ? slider(k + '.cantidad', 'por segundo', 0, 40, 1) : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1))}</div>`;
   h += `<div class="note">Se guarda en este navegador. Para que sea la configuración de todos, copia y pega el texto en sonidos/config.json del repositorio.</div>
     <button id="sCopy">copiar configuración</button><button id="sReset">restablecer</button><div class="note" id="sOut"></div>`;
   const body = document.getElementById('sndBody'); body.innerHTML = h;
+  document.getElementById('sSeed').onclick = () => { cfg.semilla = 1 + Math.floor(Math.random() * 9999); save(); document.getElementById('sSeedN').textContent = ` semilla ${cfg.semilla}`; arrange(true); };
   body.querySelectorAll('input').forEach(i => i.oninput = () => {
     const [a, b] = i.dataset.p.split('.'), v = i.type === 'checkbox' ? i.checked : Number(i.value);
     if (b) cfg[a][b] = v; else cfg[a] = v;
@@ -689,7 +771,7 @@ const controls = new OrbitControls(camera, cv);
 Object.assign(controls, { enableDamping: true, dampingFactor: .08, screenSpacePanning: true, zoomToCursor: true, rotateSpeed: .55, panSpeed: .9, zoomSpeed: .9, minDistance: .3, maxDistance: 90 });
 const lookDir = (yw, pt) => new THREE.Vector3(-Math.sin(yw) * Math.cos(pt), Math.sin(pt), -Math.cos(yw) * Math.cos(pt));
 const setLook = (yw, pt, dist = 10) => { yaw = yw; pitch = pt; controls.target.copy(camera.position).addScaledVector(lookDir(yw, pt), dist); controls.update(); };
-setLook(0, 0);
+
 function lookFromCamera() { const d = new THREE.Vector3(); camera.getWorldDirection(d); yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(Math.max(-1, Math.min(1, d.y))); }
 function setNav(k, quiet) {
   if (!HINTS[k]) k = 'orbitar';
@@ -827,7 +909,13 @@ function frame() {
   shaft.position.copy(sun.target.position).addScaledVector(beam, .55); shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), beam.normalize()); shaft.scale.y = bl / 46;
   scene.fog.density = sunOn ? .012 : .02;
   for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 * Math.min(1, S.ambiente) : .12) * lit * lit - m.emissiveIntensity) * .05;
-  if (bridges) bridges.material.opacity = .3 + .2 * Math.sin(t * .45);
+  const fl = cfg.flota; // each rock drifts on its own slow current
+  for (const x of slots) if (x.views) { const q = x.seed * 3.1;
+    x.group.position.set(x.pos.x + Math.sin(t * .11 + q) * .6 * fl, x.pos.y + Math.sin(t * .09 + q * 1.7) * .6 * fl, x.pos.z + Math.sin(t * .13 + q * .6) * .6 * fl);
+    x.group.rotation.set(x.rot.x + Math.sin(t * .05 + q) * .05 * fl, x.rot.y + Math.sin(t * .04 + q * 2.3) * .05 * fl, x.rot.z); x.group.updateMatrixWorld(true); }
+  threadMat.uniforms.time.value = t; threadMat.uniforms.lampDir.value.copy(lampAim).transformDirection(camera.matrixWorld);
+  threadMat.uniforms.sunDir.value.subVectors(sun.position, sun.target.position).normalize(); threadMat.uniforms.sunK.value = sun.intensity / 320; threadMat.uniforms.glow.value = cfg.hilos;
+  updateThreads();
   for (const s of slots) if (s.views) s.views.net.children[0].material.opacity = (mode === 'net' ? .3 : .06) + .04 * Math.sin(t * .7 + s.seed);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
