@@ -34,6 +34,13 @@
   #start .carga { position: absolute; bottom: 28px; font: 11px Georgia, serif; opacity: .35; font-style: normal; }
   /* visitors see only the cenote; the controls come back with the secret word */
   body.visitante #ui, body.visitante #snd, body.visitante #msg { display: none; }
+  /* taking a piece: a whisper near the bottom, and the record of the stone once it comes loose */
+  #susurro, #pieza { position: fixed; left: 50%; transform: translateX(-50%); color: #d8d0bf; font: italic 15px/1.5 Georgia, serif; text-align: center; transition: opacity 1.2s; opacity: 0; pointer-events: none; text-shadow: 0 0 8px #000, 0 0 2px #000; width: min(92vw, 560px); }
+  #susurro { bottom: 40px; } #pieza { bottom: 34px; }
+  #susurro.ve { opacity: .8; } #pieza.ve { opacity: 1; pointer-events: auto; }
+  #pieza .n { font-size: 24px; } #pieza .d { opacity: .8; } #pieza .h { opacity: .6; font-size: 14px; margin-top: 6px; }
+  #pieza button { font-size: 15px; font-style: normal; padding: 8px 16px; margin: 12px 5px 0; background: rgba(0,0,0,.6); }
+  #pieza button:focus-visible { outline: 1px solid #fff4dc; }
   #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #d8d0bf;
     font: italic 20px Georgia, serif; background: rgba(0,0,0,.6); pointer-events: none; }
   #snd { position: fixed; top: 14px; right: 16px; max-height: calc(100vh - 28px); overflow-y: auto; color: #b9b2a3; font: 13px/1.5 Georgia, "Times New Roman", serif; background: rgba(8,7,6,.86);
@@ -60,10 +67,12 @@
 <div id="ui">
   <h1>Cantos del cenote</h1>
   <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
-  <div class="row"><span>lectura</span><button data-m="full">malla</button><button data-m="frag" class="on">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
+  <div class="row"><span>lectura</span><button data-m="entera" class="on">entera</button><button data-m="full">malla</button><button data-m="frag">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
   <div class="hint">Teclas 1 a 4 para cambiar la navegación: orbitar, flotar, apuntar, deriva. Un clic corto toca la roca, y la linterna sigue al ratón. La navegación, la linterna y el sonido se ajustan en el panel «ajustes», arriba a la derecha. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
 </div>
 <div id="start"><div class="t">Cantos del cenote</div><div class="q">¿Quién habla por el cenote?</div><div class="carga"></div></div>
+<div id="susurro" role="status"></div>
+<div id="pieza" aria-live="polite" inert><div class="n"></div><div class="d"></div><div class="h"></div><button id="pStl">llevarme la piedra (STL)</button><button id="pFicha">su ficha</button></div>
 <div id="drop">suelta los escaneos</div>
 <script type="module">
 import * as THREE from 'three';
@@ -74,6 +83,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { memoriaLocal, TOTAL, falta, marcar, contar } from './piezas/memoria.js';
+import { ficha, solido, stl, numero } from './piezas/piedra.js';
 
 const msg = t => { document.getElementById('msg').textContent = t; const c = document.querySelector('#start .carga'); if (c) c.textContent = /cargando/.test(t) ? t : ''; };
 
@@ -151,26 +162,28 @@ function fragmentGeo(g, seed) { // keep triangles in clusters, so the scan reads
   const nu = uv ? new Float32Array(keep.length * 6) : null, nn = nm ? new Float32Array(keep.length * 9) : null;
   keep.forEach((t, k) => { for (let j = 0; j < 9; j++) { np[k * 9 + j] = p.array[t * 3 + j]; nc[k * 9 + j] = c ? c.array[t * 3 + j] : .7; } if (nu) for (let j = 0; j < 6; j++) nu[k * 6 + j] = uv.array[t * 2 + j]; if (nn) for (let j = 0; j < 9; j++) nn[k * 9 + j] = nm.array[t * 3 + j]; });
   const f = new THREE.BufferGeometry(); f.setAttribute('position', new THREE.BufferAttribute(np, 3)); f.setAttribute('color', new THREE.BufferAttribute(nc, 3)); if (nu) f.setAttribute('uv', new THREE.BufferAttribute(nu, 2)); if (nn) f.setAttribute('normal', new THREE.BufferAttribute(nn, 3)); else f.computeVertexNormals();
+  f.userData.tri = Uint32Array.from({ length: keep.length * 3 }, (_, i) => keep[Math.floor(i / 3)] / 3); // which triangle of the scan each vertex comes from
   return f;
 }
 function pointsObj(g) {
   const p = g.attributes.position, c = g.attributes.color, step = Math.max(1, Math.floor(p.count / 160000));
-  const np = [], nc = [];
-  for (let i = 0; i < p.count; i += step) { np.push(p.getX(i), p.getY(i), p.getZ(i)); if (c) nc.push(c.getX(i), c.getY(i), c.getZ(i)); else nc.push(.8, .75, .65); }
+  const np = [], nc = [], nt = [];
+  for (let i = 0; i < p.count; i += step) { np.push(p.getX(i), p.getY(i), p.getZ(i)); nt.push(Math.floor(i / 3)); if (c) nc.push(c.getX(i), c.getY(i), c.getZ(i)); else nc.push(.8, .75, .65); }
   if (p.count % 3 === 0 && p.count < 400000) { // a light scan: scatter extra points inside each triangle, so the dust has body
     const extra = Math.ceil((MANY ? 12000 : 200000) / (p.count / 3));
     for (let t = 0; t < p.count; t += 3) for (let e = 0; e < extra; e++) {
-      let u = h3(t, e, 1), v = h3(e, t, 2); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
+      let u = h3(t, e, 1), v = h3(e, t, 2); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v; nt.push(t / 3);
       for (let k = 0; k < 3; k++) np.push(p.getComponent(t, k) * w + p.getComponent(t + 1, k) * u + p.getComponent(t + 2, k) * v);
       for (let k = 0; k < 3; k++) nc.push(c ? c.getComponent(t, k) * w + c.getComponent(t + 1, k) * u + c.getComponent(t + 2, k) * v : .78);
     }
   }
   const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(np, 3)); pg.setAttribute('color', new THREE.Float32BufferAttribute(nc, 3));
+  pg.userData.tri = Uint32Array.from(nt);
   return new THREE.Points(pg, new THREE.PointsMaterial({ size: .035, vertexColors: true, transparent: true, opacity: .85, depthWrite: false }));
 }
 function netObj(g, size) { // sparse vertices joined to near neighbours: the scan as a constellation
-  const p = g.attributes.position, N = MANY ? 900 : 2600, pts = [];
-  for (let i = 0; i < N; i++) { const k = Math.floor(h3(i, 7, 3) * p.count); pts.push(new THREE.Vector3().fromBufferAttribute(p, k)); }
+  const p = g.attributes.position, N = MANY ? 900 : 2600, pts = [], pt = [], st = [];
+  for (let i = 0; i < N; i++) { const k = Math.floor(h3(i, 7, 3) * p.count); pts.push(new THREE.Vector3().fromBufferAttribute(p, k)); pt.push(Math.floor(k / 3)); }
   const r = size * .09, cell = new Map(), key = v => `${Math.floor(v.x / r)},${Math.floor(v.y / r)},${Math.floor(v.z / r)}`;
   pts.forEach((v, i) => { const k = key(v); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(i); });
   const seg = [];
@@ -178,14 +191,14 @@ function netObj(g, size) { // sparse vertices joined to near neighbours: the sca
     let links = 0; const cx = Math.floor(v.x / r), cy = Math.floor(v.y / r), cz = Math.floor(v.z / r);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
       for (const j of cell.get(`${cx + dx},${cy + dy},${cz + dz}`) || []) {
-        if (j <= i || links >= 3) continue; if (v.distanceTo(pts[j]) < r) { seg.push(v.x, v.y, v.z, pts[j].x, pts[j].y, pts[j].z); links++; }
+        if (j <= i || links >= 3) continue; if (v.distanceTo(pts[j]) < r) { seg.push(v.x, v.y, v.z, pts[j].x, pts[j].y, pts[j].z); st.push(pt[i], pt[j]); links++; }
       }
     }
   });
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
   const grp = new THREE.Group();
   grp.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xf0e2c0, transparent: true, opacity: .35, blending: THREE.AdditiveBlending, depthWrite: false })));
-  const ng = new THREE.BufferGeometry().setFromPoints(pts);
+  const ng = new THREE.BufferGeometry().setFromPoints(pts); ng.userData.tri = Uint32Array.from(pt); lg.userData.tri = Uint32Array.from(st);
   grp.add(new THREE.Points(ng, new THREE.PointsMaterial({ color: 0xfff4d8, size: .09, transparent: true, opacity: .9, depthWrite: false })));
   return grp;
 }
@@ -241,8 +254,7 @@ function arrange(move, view = true) { arrT = performance.now();
     for (const x of slots) { if (!x.views) continue; x.group.updateMatrixWorld(true); const old = x.group.matrixWorld.clone().invert();
       x.group.position.copy(x.pos); x.group.rotation.copy(x.rot); x.group.updateMatrixWorld(true); const T = x.group.matrixWorld.clone().multiply(old);
       for (const k of ['water', 'chant', 'body']) (x[k] || []).forEach(v => v.applyMatrix4(T)); }
-    emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []); emit.body = slots.flatMap(x => x.body || []);
-    emit.tips = slots.filter(x => x.kind === 'techo').flatMap(x => x.chant || []); emit.column = slots.filter(x => x.kind === 'columna').flatMap(x => x.chant || []);
+    juntarFuentes();
     buildBridges(); if (view) startView();
   }
 }
@@ -251,7 +263,7 @@ function startView() { // stand on the path between the first two models, facing
   const mid = a.pos.clone().lerp(b.pos, .5), away = mid.clone().sub(CENTER).setLength(Math.max(SIZES[a.name] || 3, SIZES[b.name] || 3) * SCALE * .9);
   camera.position.copy(mid).add(away); controls.target.copy(mid); controls.update();
 }
-let mode = 'frag';
+let mode = 'entera'; // the whole rock with its net: the only holes are the ones people leave
 function setScan(slot, geo, size, mat = meshMat) {
   const s = slots[slot]; scene.remove(s.group); s.group = new THREE.Group(); s.group.position.copy(s.pos); s.size = size;
   if (!geo.attributes.color) { const c = new Float32Array(geo.attributes.position.count * 3).fill(.75); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
@@ -269,7 +281,7 @@ function setScan(slot, geo, size, mat = meshMat) {
   if (!MANY) { const water = new THREE.Mesh(new THREE.CircleGeometry(size * .42, 64), new THREE.MeshStandardMaterial({ color: 0x06292c, roughness: .08, metalness: .5, transparent: true, opacity: .85 }));
   water.rotation.x = -Math.PI / 2; water.position.y = box.min.y + (box.max.y - box.min.y) * .12; s.group.add(water); }
   if (s.rot) s.group.rotation.copy(s.rot);
-  scene.add(s.group); applyMode(); findEmitters(slot, tri, size);
+  scene.add(s.group); applyMode(); findEmitters(slot, tri, size); cortar(s);
 }
 /* threads between scans, made of glass: each one sags a little, is almost clear, and catches the light: a slow
    glint runs along it, and it shines where the lantern points. They follow the rocks as they float. */
@@ -293,8 +305,8 @@ const SEG = 9;
 function buildBridges() {
   if (bridges) { scene.remove(bridges); bridges.geometry.dispose(); bridges = null; } threads = [];
   const ready = slots.filter(x => x.views && !x.quizas); if (ready.length < 2) return;
-  const local = x => { if (x._l) return x._l; const pa = x.views.net.children[1].geometry.attributes.position, out = [];
-    for (let i = 0; i < pa.count; i += 2) out.push(new THREE.Vector3().fromBufferAttribute(pa, i)); return (x._l = out); };
+  const local = x => { if (x._l) return x._l; const pa = new THREE.BufferAttribute(x.pz ? x.pz.capas.nodos.orig : x.views.net.children[1].geometry.attributes.position.array, 3), out = [];
+    for (let i = 0; i < pa.count; i += 2) out.push(Object.assign(new THREE.Vector3().fromBufferAttribute(pa, i), { tri: x.views.net.children[1].geometry.userData.tri[i] })); return (x._l = out); };
   const pairs = new Set(), add = (a, b) => { if (a !== b) pairs.add([a, b].sort((x, y) => x.order - y.order).map(x => slots.indexOf(x)).join('|')); };
   const byOrder = [...ready].sort((a, b) => a.order - b.order);
   byOrder.forEach((a, j) => { add(a, byOrder[(j + 1) % byOrder.length]); // the path, closed on itself
@@ -318,7 +330,9 @@ function buildBridges() {
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _m = new THREE.Vector3();
 function updateThreads() {
   if (!bridges) return; const P = bridges.geometry.attributes.position.array;
+  const suelto = (x, v) => x.pz && x.pz.fuera[x.pz.de[v.tri]] === 1; // a thread falls when the stone that held it is gone
   threads.forEach((th, i) => {
+    if (suelto(th.A, th.pa) || suelto(th.B, th.pb)) { P.fill(0, i * SEG * 6, (i + 1) * SEG * 6); return; }
     _a.copy(th.pa).applyMatrix4(th.A.group.matrixWorld); _b.copy(th.pb).applyMatrix4(th.B.group.matrixWorld); _m.addVectors(_a, _b).multiplyScalar(.5).add(th.sag);
     let o = i * SEG * 6, px = _a.x, py = _a.y, pz = _a.z;
     for (let s = 1; s <= SEG; s++) { const u = s / SEG, k0 = (1 - u) * (1 - u), k1 = 2 * u * (1 - u), k2 = u * u;
@@ -328,7 +342,7 @@ function updateThreads() {
   bridges.geometry.attributes.position.needsUpdate = true;
 }
 function applyMode() {
-  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = s.quizas ? k === 'points' : (k === mode) || (k === 'net' && mode === 'frag');
+  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = s.quizas ? k === 'points' : (k === mode) || (k === 'full' && mode === 'entera') || (k === 'net' && (mode === 'frag' || mode === 'entera'));
 }
 // no generated stand-in caves here: only the real scans appear, so nothing can be mistaken for them
 sun.target.position.copy(CENTER); shaft.position.set(CENTER.x, 18, CENTER.z);
@@ -409,7 +423,7 @@ async function loadURL(url, slot, label) {
   } catch (e) { console.error(e); msg(`no se pudo cargar ${label}: ${e.message || e}`); return false; }
 }
 if (location.protocol === 'file:') msg('Abierto con doble clic, el navegador no deja leer los escaneos. Ábrelo desde un servidor: en esta carpeta, python3 -m http.server, y entra a http://localhost:8000');
-else Promise.all([fetch('modelos/lista.json').then(r => r.json()), fetch('modelos/seleccion.json').then(r => r.ok ? r.json() : {}).catch(() => ({})), fetch('modelos/tamanos.json').then(r => r.json()).catch(() => ({})), new Promise(ok => setTimeout(ok, 0)).then(() => cfgReady)]).then(async ([all, file, sz]) => {
+else Promise.all([fetch('modelos/lista.json').then(r => r.json()), fetch('modelos/seleccion.json').then(r => r.ok ? r.json() : {}).catch(() => ({})), fetch('modelos/tamanos.json').then(r => r.json()).catch(() => ({})), new Promise(ok => setTimeout(ok, 0)).then(() => cfgReady), new Promise(ok => setTimeout(ok, 0)).then(() => piezas.lista)]).then(async ([all, file, sz]) => {
   SIZES = sz;
   pick = Object.assign({}, file, pick); // what was picked in this browser wins over the shared file
   const qs = new URLSearchParams(location.search); if (qs.get('semilla')) { cfg.semilla = +qs.get('semilla'); save(); }
@@ -417,12 +431,141 @@ else Promise.all([fetch('modelos/lista.json').then(r => r.json()), fetch('modelo
   layout(names); startView(); let next = 0, done = 0;
   const worker = async () => { while (next < names.length) { const i = next++; await loadURL(`modelos/${names[i]}.gltf.json`, i, names[i]); msg(`cargando modelos ${++done} de ${names.length}`); } };
   await Promise.all([worker(), worker(), worker()]);
-  buildBridges(); msg(`${names.filter(n => pick[n] !== 'tal').length} modelos` + (names.some(n => pick[n] === 'tal') ? ` y ${names.filter(n => pick[n] === 'tal').length} a lo lejos` : '') + `  ·  semilla ${cfg.semilla}`); setTimeout(() => msg(''), 5000);
+  buildBridges(); if (piezas.ensayo) await simular(piezas.pct); else aplicarTodo(); msg(`${names.filter(n => pick[n] !== 'tal').length} modelos` + (names.some(n => pick[n] === 'tal') ? ` y ${names.filter(n => pick[n] === 'tal').length} a lo lejos` : '') + `  ·  semilla ${cfg.semilla}`); setTimeout(() => msg(''), 5000);
 }).catch(e => msg('no se pudo leer modelos/lista.json'));
 const drop = document.getElementById('drop');
 addEventListener('dragover', e => { e.preventDefault(); drop.style.display = 'flex'; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) drop.style.display = 'none'; });
 addEventListener('drop', e => { e.preventDefault(); drop.style.display = 'none'; for (const f of e.dataTransfer.files) loadFile(f); });
+
+/* ---------- the extraction: 30 rocks, 1,000 pieces each, 30,000 in all, as many as left the Cenote Sagrado for Cambridge ----------
+   Hold the rock and rub it: after a few seconds the piece under the hand comes loose and is gone for everyone.
+   piezas/piezas.json says which piece each triangle belongs to; the memory (piezas/memoria.js) says which are missing. */
+const memoria = memoriaLocal();
+const piezas = { datos: null, bits: new Uint8Array(Math.ceil(TOTAL / 8)), fuera: 0, ensayo: null };
+piezas.lista = Promise.all([fetch('piezas/piezas.json').then(r => r.json()), memoria.leer()]).then(([d, b]) => { piezas.datos = d; piezas.bits = b; piezas.fuera = contar(visto()); contarPiezas(); }).catch(e => console.warn('sin piezas:', e));
+memoria.escuchar(async n => { if (n) marcar(piezas.bits, n); else piezas.bits = await memoria.leer(); if (piezas.ensayo) return; if (n) aplicar(n); else aplicarTodo(); });
+const visto = () => piezas.ensayo || piezas.bits; // what is shown: the real state, or a rehearsal of it
+
+function cortar(s) { // index a rock's views by piece, so that a piece can be taken out of all of them
+  s.pz = null; const D = piezas.datos, m = D ? D.modelos.indexOf(s.name) : -1; if (m < 0 || s._pointCloud) return;
+  const b = Uint8Array.from(atob(D.piezas[s.name]), c => c.charCodeAt(0)), de = new Uint16Array(b.buffer), full = s.views.full.geometry;
+  if (de.length !== full.attributes.position.count / 3) { console.warn('las piezas no corresponden a', s.name); return; }
+  full.userData.tri = Uint32Array.from({ length: de.length * 3 }, (_, i) => Math.floor(i / 3));
+  const capa = (g, paso) => { g.computeBoundingSphere(); const tri = g.userData.tri, n = tri.length, por = Array.from({ length: D.porModelo }, () => []);
+    for (let i = 0; i < n; i += paso) { const a = de[tri[i]]; por[a].push(i); if (paso === 2) { const c = de[tri[i + 1]]; if (c !== a) por[c].push(i); } }
+    return { g, paso, por, orig: g.attributes.position.array.slice(), sucia: false }; };
+  s.pz = { base: m * D.porModelo, de, fuera: new Uint8Array(D.porModelo), queda: 1, capas: { full: capa(full, 3), frag: capa(s.views.frag.geometry, 3), puntos: capa(s.views.points.geometry, 1), red: capa(s.views.net.children[0].geometry, 2), nodos: capa(s.views.net.children[1].geometry, 1) } };
+  for (let p = 0; p < D.porModelo; p++) poner(s, p, falta(visto(), s.pz.base + p + 1)); subir(s); juntarFuentes(); // it arrives with its holes
+}
+function poner(s, p, fuera) { // take piece p out of the rock, or put it back
+  const z = s.pz; if (z.fuera[p] === +fuera) return false; z.fuera[p] = +fuera;
+  for (const c of Object.values(z.capas)) { const P = c.g.attributes.position.array, tri = c.g.userData.tri; c.sucia ||= c.por[p].length > 0;
+    for (const i of c.por[p]) { const o = i * 3, no = c.paso === 2 ? z.fuera[z.de[tri[i]]] || z.fuera[z.de[tri[i + 1]]] : fuera;
+      if (!no) for (let k = 0; k < c.paso * 3; k++) P[o + k] = c.orig[o + k];
+      else if (c.paso === 1) P[o] = P[o + 1] = P[o + 2] = 1e7; // a point goes where no one can see it
+      else for (let k = 3; k < c.paso * 3; k++) P[o + k] = P[o + k % 3]; } } // a triangle or a line shrinks to nothing
+  return true;
+}
+function subir(s) { for (const c of Object.values(s.pz.capas)) if (c.sucia) { c.g.attributes.position.needsUpdate = true; c.sucia = false; } let f = 0; for (const x of s.pz.fuera) f += x; s.pz.queda = 1 - f / s.pz.fuera.length; }
+function aplicar(n) { const s = slots.find(x => x.pz && n > x.pz.base && n <= x.pz.base + x.pz.fuera.length); piezas.fuera = contar(visto()); contarPiezas(); if (!s) return;
+  if (frote?.s === s && frote.p === n - 1 - s.pz.base) { soltar(); susurrar('Alguien se la llevó antes.'); } poner(s, n - 1 - s.pz.base, true); subir(s); juntarFuentes(); }
+function aplicarTodo() { const b = visto(); soltar(); for (const s of slots) if (s.pz) { for (let p = 0; p < s.pz.fuera.length; p++) poner(s, p, falta(b, s.pz.base + p + 1)); subir(s); } piezas.fuera = contar(b); juntarFuentes(); contarPiezas(); }
+function contarPiezas() { const e = document.getElementById('sPz'); if (!e) return; const r = contar(piezas.bits);
+  e.textContent = `Se han llevado ${numero(r)} de ${numero(TOTAL)} (memoria de prueba, solo en este navegador).` + (piezas.ensayo ? ` Ahora ves un ensayo con ${numero(piezas.fuera)} menos.` : ''); }
+async function simular(pct) { // people take what is near what others took, so the holes grow in patches, and some rocks go before others
+  await piezas.lista; if (pct === null) piezas.ensayo = null;
+  else { const N = piezas.datos.porModelo, k = Math.round(TOTAL * Math.max(0, Math.min(100, pct)) / 100), orden = [];
+    for (let m = 0; m < piezas.datos.modelos.length; m++) { const s = slots.find(x => x.pz && x.pz.base === m * N), r = rng(m * 101 + 7), gusto = r() * .35;
+      for (let p = 0; p < N; p++) { let v = r(); if (s) { const i = s.pz.capas.full.por[p][0] * 3, o = s.pz.capas.full.orig, q = 2.2 / Math.max(2, s.size / 5); v = fbm(o[i] * q + m, o[i + 1] * q, o[i + 2] * q) * 1.3 + v * .25; } orden.push([v + gusto, m * N + p + 1]); } }
+    orden.sort((a, b) => a[0] - b[0]); piezas.ensayo = new Uint8Array(piezas.bits.length); for (let i = 0; i < k; i++) marcar(piezas.ensayo, orden[i][1]); piezas.pct = pct; }
+  aplicarTodo();
+}
+
+let frote = null, enMano = null; const susurro = document.getElementById('susurro'), carta = document.getElementById('pieza');
+function susurrar(t, ms = 4000) { susurro.textContent = t; susurro.classList.add('ve'); clearTimeout(susurrar.t); susurrar.t = setTimeout(() => susurro.classList.remove('ve'), ms); }
+const _v2 = new THREE.Vector2(), _p = new THREE.Vector3();
+function piezaBajoCursor() {
+  caster.setFromCamera(_v2.set(mx, my), camera); let best = null;
+  for (const s of slots) { if (!s.pz) continue; const o = mode === 'frag' && !s.quizas ? s.views.frag : s.views.full, h = caster.intersectObject(o, false)[0]; if (h && (!best || h.distance < best.h.distance)) best = { s, h, p: s.pz.de[o.geometry.userData.tri[h.face.a]] }; }
+  return best;
+}
+const piezaDatos = (s, p) => { // the piece on its own, around its centre, in the rock's coordinates
+  const c = s.pz.capas.full, src = c.g.attributes, g = new THREE.BufferGeometry(), L = c.por[p];
+  for (const k of ['position', 'normal', 'uv', 'color']) { if (!src[k]) continue; const n = src[k].itemSize, from = k === 'position' ? c.orig : src[k].array, out = new Float32Array(L.length * 3 * n); L.forEach((i, j) => out.set(from.subarray(i * n, (i + 3) * n), j * 3 * n)); g.setAttribute(k, new THREE.BufferAttribute(out, n)); }
+  g.computeBoundingSphere(); const ctr = g.boundingSphere.center.clone(), r = g.boundingSphere.radius, tri = Float64Array.from(g.attributes.position.array, v => v / SCALE); g.translate(-ctr.x, -ctr.y, -ctr.z); return { g, ctr, r, tri };
+};
+function apoyar(e) { // a hand on the rock: if it stays still for a moment, it starts to rub instead of turning the scene
+  soltar(); dejarPieza(); const b = piezaBajoCursor(); if (!b) return;
+  frote = { ...b, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now(), activo: false, avance: 0, recorrido: 0, quieto: 0, son: 0 };
+}
+function mover(e) { const f = frote; f.recorrido += Math.hypot(e.clientX - f.x, e.clientY - f.y); f.x = e.clientX; f.y = e.clientY;
+  if (!f.activo && Math.hypot(f.x - f.x0, f.y - f.y0) > 7) frote = null; } // it was a turn of the scene, not a rub
+function empezar() { const f = frote, d = piezaDatos(f.s, f.p), px = d.r / f.h.distance / Math.tan(camera.fov * Math.PI / 360) * innerHeight / 2;
+  if (px < 9) { d.g.dispose(); frote = null; susurrar('Acércate más a la roca.'); return; }
+  controls.enabled = false; drag = null; vel.set(0, 0, 0); fly = null; Object.assign(f, d, { activo: true, px, recorrido: 0 });
+  const m = f.s.views.full.material.clone(); f.mat = m; f.brillo = m.emissiveIntensity || 0; if (!m.emissiveMap) m.emissive?.set(0x332f28);
+  f.malla = new THREE.Mesh(f.g, m); f.malla.position.copy(f.ctr); f.s.group.add(f.malla); poner(f.s, f.p, true); subir(f.s);
+}
+function soltar() { // the hand lets go: whatever had not come loose settles back
+  const f = frote; frote = null; if (cfg.nav === 'orbitar') controls.enabled = true; if (!f || !f.activo) return;
+  if (f.malla) { f.s.group.remove(f.malla); f.g.dispose(); f.mat.dispose(); if (!falta(visto(), f.s.pz.base + f.p + 1)) { poner(f.s, f.p, false); subir(f.s); } }
+}
+const DURA = 3.2; // seconds of rubbing for a piece to come loose
+function frotar(dt, t) {
+  const f = frote; if (enMano) flotarPieza(dt, t); if (!f) return;
+  if (!f.activo) { if (performance.now() - f.t0 > 280) empezar(); return; }
+  f.malla.getWorldPosition(_p).project(camera); const lejos = Math.hypot((_p.x + 1) / 2 * innerWidth - f.x, (1 - _p.y) / 2 * innerHeight - f.y) > Math.max(120, f.px * 2.5);
+  const paso = f.recorrido; f.recorrido = 0; f.quieto = paso > 1 ? 0 : f.quieto + dt;
+  if (f.quieto < .15 && !lejos) f.avance += dt / DURA; else if (f.quieto > .8 || lejos) f.avance = Math.max(0, f.avance - dt / DURA * .6);
+  const k = f.avance, tiembla = f.r * .12 * k * (f.quieto < .15 ? 1 : .2);
+  f.malla.position.set(f.ctr.x + (Math.random() - .5) * tiembla, f.ctr.y + (Math.random() - .5) * tiembla, f.ctr.z + (Math.random() - .5) * tiembla); f.malla.rotation.z = (Math.random() - .5) * .12 * k;
+  f.mat.emissiveIntensity = f.brillo + .15 + .7 * k;
+  if (AC && f.quieto < .15 && t > f.son) { f.malla.getWorldPosition(_p); scratch(_p.clone(), cfg.tocar.vol * (.7 + .6 * k)); f.son = t + .22 + Math.random() * .2; }
+  if (f.quieto > 1.2 && k < .05 && !f.dicho) { f.dicho = true; susurrar('Frota la roca, sin soltarla.', 3000); }
+  if (k >= 1) desprender(f);
+}
+async function desprender(f) {
+  frote = null; // the scene stays still until the hand is lifted, or it would jump
+  const n = f.s.pz.base + f.p + 1; scene.attach(f.malla); // it no longer belongs to its rock
+  f.malla.getWorldPosition(_p); if (AC) { quiebre(_p.clone()); const [d, tip] = nearest(emit.tips, _p); if (tip && d < 8 && bufs.vibra.length) playPiece(tip, cfg.tocar.vol * .8); }
+  const { sol, centro } = f.piedra = solido(f.tri), cg = new THREE.BufferGeometry(), e = SCALE / 1000; cg.setAttribute('position', new THREE.BufferAttribute(sol.map((v, i) => (v + centro[i % 3]) * e - f.ctr.getComponent(i % 3)), 3)); cg.computeVertexNormals();
+  const tono = new THREE.Color(.3, .27, .22), col = f.g.attributes.color; if (col) { tono.setRGB(0, 0, 0); for (let i = 0; i < col.count; i++) { tono.r += col.getX(i) / col.count; tono.g += col.getY(i) / col.count; tono.b += col.getZ(i) / col.count; } } // the rock's own colour, inside
+  f.malla.add(new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ color: tono, roughness: 1, emissive: tono, emissiveIntensity: .15, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }))); // out of the wall it has a back: it is a stone, the same one the STL holds
+  enMano = { ...f, n, t: 0, desde: f.malla.position.clone(), esc: f.malla.scale.x, se: false };
+  const real = !piezas.ensayo; let r;
+  try { r = real ? await memoria.tomar(n) : { ok: true, quedan: TOTAL - piezas.fuera - 1 }; } catch (e) { r = { ok: false, error: e }; }
+  if (r.error) { // the memory did not answer: nothing was taken, so the stone goes back
+    dejarPieza(); poner(f.s, f.p, false); subir(f.s); susurrar('La piedra no se dejó llevar. Inténtalo otra vez.'); return; }
+  marcar(visto(), n); piezas.fuera = contar(visto()); subir(f.s); juntarFuentes(); contarPiezas();
+  if (!r.ok) { dejarPieza(); susurrar('Alguien se la llevó antes.'); return; }
+  mostrarPieza(f, n, r.quedan);
+}
+function quiebre(at) { // stone giving way: a dull knock, then crumbs
+  const t = AC.currentTime, o = AC.createOscillator(), g = gain(0), p = new PannerNode(AC, { panningModel: 'HRTF', rolloffFactor: 0 }); p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
+  o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(48, t + .16); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.7 * cfg.tocar.vol, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + .3);
+  o.connect(g).connect(p); p.connect(master); p.connect(gain(1.2)).connect(send); o.start(t); o.stop(t + .35); scratch(at, cfg.tocar.vol * 1.2);
+}
+function flotarPieza(dt, t) { // the piece comes to the hand and turns there; when it is let go, it sinks and fades
+  const e = enMano, d = 2.4, alto = Math.tan(camera.fov * Math.PI / 360) * d; e.t += dt;
+  const meta = new THREE.Vector3(0, alto * .08 + Math.sin(t * .8) * .03, -d).applyMatrix4(camera.matrixWorld), k = Math.min(1, e.t / 2.2), s = k * k * (3 - 2 * k), esc = alto * .34 / e.r;
+  if (e.se) { e.fin = (e.fin || 0) + dt; e.malla.position.addScaledVector(camera.up, -dt * 1.4 * e.fin); e.malla.scale.multiplyScalar(Math.exp(-dt * 2.5)); if (e.fin > 2) { scene.remove(e.malla); e.malla.children[0].geometry.dispose(); e.malla.children[0].material.dispose(); e.g.dispose(); e.mat.dispose(); enMano = null; } return; }
+  e.malla.position.lerpVectors(e.desde, meta, s); e.malla.scale.setScalar(e.esc + (esc - e.esc) * s); e.malla.rotation.y += dt * .5; e.malla.rotation.x += dt * .17; e.mat.emissiveIntensity = .4;
+}
+function dejarPieza() { if (enMano) enMano.se = true; carta.classList.remove('ve'); carta.inert = true; }
+let llevada = null;
+const guardar = window.guardarArchivo || ((nombre, datos, tipo) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([datos], { type: tipo })); a.href = u; a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(u), 20000); });
+function mostrarPieza(f, n, quedan) {
+  const c = ficha(f.s.name), { sol, medidas } = f.piedra, cm = medidas.map(v => (v / 10).toFixed(1).replace('.', ',')).join(' × '), centro = [f.ctr.x, f.ctr.y, f.ctr.z].map(v => (v / SCALE).toFixed(3));
+  const base = `cantos-del-cenote-${String(n).padStart(5, '0')}`;
+  llevada = { base, sol, titulo: `Cantos del cenote, pieza ${n} de ${TOTAL}, ${f.s.name}`,
+    texto: ['Cantos del cenote', `Pieza ${numero(n)} de ${numero(TOTAL)}`, '', `Hora de registro: ${c.hora}`, `Formación: ${c.formacion}`, `Color: ${c.color}`, `Textura: ${c.textura}`, `Medidas: ${cm} cm`, `Modelo: ${f.s.name}`, `Lugar en el modelo (m): ${centro.join(', ')}`, '', `Al desprenderse quedaban ${numero(quedan)} piezas.`, 'El archivo STL está en milímetros, a tamaño real.', ''].join('\n') };
+  const [a, b, h] = carta.children; a.textContent = `${numero(n)} de ${numero(TOTAL)}`; b.textContent = `${c.hora} · ${c.formacion} · ${c.color} · textura ${c.textura} · ${cm} cm`;
+  h.textContent = quedan ? `Su hueco queda para todos. ${quedan === 1 ? 'Queda 1.' : `Quedan ${numero(quedan)}.`}` : 'Era la última. No queda nada.';
+  susurro.classList.remove('ve'); carta.inert = false; carta.classList.add('ve');
+}
+document.getElementById('pStl').onclick = () => { if (llevada) guardar(llevada.base + '.stl', stl(llevada.sol, llevada.titulo), 'model/stl'); };
+document.getElementById('pFicha').onclick = () => { if (llevada) guardar(llevada.base + '.txt', llevada.texto, 'text/plain;charset=utf-8'); };
 
 /* ---------- where the sounds live: the blue of the scans (water) and the stalactites (chant) ---------- */
 const emit = { water: [], chant: [], body: [], tips: [], column: [] }; // world positions
@@ -447,7 +590,7 @@ function findEmitters(si, tri, size) {
     const cs = size * .025, low = new Map();
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = `${Math.floor(x / cs)},${Math.floor(z / cs)}`, e = low.get(k);
-      if (!e || y < e.y) low.set(k, { y, x, z });
+      if (!e || y < e.y) low.set(k, { y, x, z, i });
     }
     const tips = [];
     for (const [k, e] of low) {
@@ -458,22 +601,28 @@ function findEmitters(si, tri, size) {
       }
       if (!isMin || ring.length < 36) continue; // skip the ragged rim of the scan
       ring.sort((a, b) => a - b); const prom = ring[ring.length >> 1] - e.y;
-      if (prom > size * .02) tips.push([prom, new THREE.Vector3(e.x, e.y, e.z)]);
+      if (prom > size * .02) tips.push([prom, new THREE.Vector3(e.x, e.y, e.z), Math.floor(e.i / 3)]);
     }
     tips.sort((a, b) => b[0] - a[0]);
-    s.chant = tips.slice(0, 18).map(t => toWorld(t[1]));
+    s.chant = tips.slice(0, 18).map(t => Object.assign(toWorld(t[1]), { tri: t[2] }));
   } else if (s.kind === 'columna') { // the column is a stalactite that reached the floor: it sings along its length
     tri.computeBoundingBox(); const bb = tri.boundingBox, sz = new THREE.Vector3(), ctr = new THREE.Vector3(); bb.getSize(sz); bb.getCenter(ctr);
     const ax = sz.x >= sz.y && sz.x >= sz.z ? 'x' : sz.y >= sz.z ? 'y' : 'z';
     for (const f of [-.4, -.2, 0, .2, .4]) { const v = ctr.clone(); v[ax] += sz[ax] * f; s.chant.push(toWorld(v)); }
   }
   const np = s.views.net.children[1].geometry.attributes.position; s.body = [];
-  for (let i = 0; i < np.count; i += 4) s.body.push(toWorld(new THREE.Vector3().fromBufferAttribute(np, i)));
-  emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []); emit.body = slots.flatMap(x => x.body || []);
-  emit.tips = slots.filter(x => x.kind === 'techo').flatMap(x => x.chant || []); emit.column = slots.filter(x => x.kind === 'columna').flatMap(x => x.chant || []);
+  for (let i = 0; i < np.count; i += 4) s.body.push(Object.assign(toWorld(new THREE.Vector3().fromBufferAttribute(np, i)), { tri: s.views.net.children[1].geometry.userData.tri[i] }));
+  for (const v of [...s.water, ...s.chant, ...s.body]) v.slot = s; // each sound knows its rock
+  juntarFuentes();
   showEmitters();
   console.log(`sonido: escaneo ${si + 1}, ${s.water.length} focos de agua y ${s.chant.length} de canto`);
 }
+function juntarFuentes() { // a source goes silent when the piece it lived in is taken
+  const de = k => slots.flatMap(x => (x[k] || []).filter(v => v.tri === undefined || !x.pz || !x.pz.fuera[x.pz.de[v.tri]]));
+  emit.water = de('water'); emit.chant = de('chant'); emit.body = de('body');
+  emit.tips = emit.chant.filter(v => v.slot.kind === 'techo'); emit.column = emit.chant.filter(v => v.slot.kind === 'columna');
+}
+const resta = v => v?.slot?.pz ? v.slot.pz.queda : 1; // how much of that rock is left, from 1 to 0
 let emitMarks = null;
 function showEmitters() { // ?debug=sonido draws the sound sources
   if (!new URLSearchParams(location.search).has('debug')) return;
@@ -650,7 +799,7 @@ function updateSound(dt) {
   else { L.setPosition(cp.x, cp.y, cp.z); L.setOrientation(_fw.x, _fw.y, _fw.z, _up.x, _up.y, _up.z); }
   const place = (v, list, inner, outer, top) => {
     const [d, at] = nearest(list, cp); if (!at) { v.level.gain.setTargetAtTime(0, t, .5); return 0; }
-    const k = near01(d, inner, outer);
+    const k = near01(d, inner, outer) * resta(at);
     v.pan.positionX.setTargetAtTime(at.x, t, tc(.4)); v.pan.positionY.setTargetAtTime(at.y, t, tc(.4)); v.pan.positionZ.setTargetAtTime(at.z, t, tc(.4));
     v.level.gain.setTargetAtTime(k * top, t, tc(.6)); return k;
   };
@@ -660,6 +809,7 @@ function updateSound(dt) {
     lastLead = lead; }
   if (t > rotT) { rotate(); rotT = t + cfg.rotacion * (.7 + .6 * Math.random()); }
   for (const k of ROTATING) act[k] += ((playing.includes(k) ? 1 : 0) - act[k]) * Math.min(1, dt / 4); // four-second fades
+  const vida = 1 - piezas.fuera / TOTAL; // an empty cenote keeps no drops, no jungle and no breath: only silence
   const on = k => cfg[k].on ? cfg[k].vol * (k in act ? act[k] : 1) : 0;
   master.gain.setTargetAtTime(.85 * cfg.volumen, t, .1);
   const kw = place(water, emit.water, 2, 14, .8 * on('azul')), kc = place(chant, emit.chant, 2.5, 16, .75 * on('canto'));
@@ -667,18 +817,18 @@ function updateSound(dt) {
   const byDist = emit.tips.map(v => [v.distanceTo(cp), v]).sort((x, y) => x[0] - y[0]);
   vib.forEach((v, i) => { const e = byDist[i]; if (!e) { v.level.gain.setTargetAtTime(0, t, .5); return; }
     v.pan.positionX.setTargetAtTime(e[1].x, t, tc(.4)); v.pan.positionY.setTargetAtTime(e[1].y, t, tc(.4)); v.pan.positionZ.setTargetAtTime(e[1].z, t, tc(.4));
-    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, tc(.6)); });
+    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * resta(e[1]) * [1, .7, .5][i] * on('vibra'), t, tc(.6)); });
   place(lenta, emit.tips, 3, 24, .8 * on('lenta'));
   const kg = place(granos, emit.tips, 2, 12, on('granos'));
   if (cfg.granos.on && kg > .02) for (let n = 0, m = cfg.granos.cantidad * dt * kg * act.granos; n < 4 && Math.random() < m - n; n++) grain(granos, 1);
   place(cantos, emit.column, 3, 20, on('cantos'));
-  bed.gain.setTargetAtTime(on('fondo'), t, .5);
+  bed.gain.setTargetAtTime(on('fondo') * vida, t, .5);
   // far from the rock: the jungle. Inside: silence, drops, echo
   const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
-  jungle.gain.setTargetAtTime(.9 * (1 - inside) * on('selva'), t, tc(1.2)); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, tc(1.2));
+  jungle.gain.setTargetAtTime(.9 * (1 - inside) * vida * on('selva'), t, tc(1.2)); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, tc(1.2));
   send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, tc(.8)); // closed places echo more
-  if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside) * act.selva) birdCall((1 - inside) * cfg.selva.vol);
-  if (cfg.gotas.on && Math.random() < dt * cfg.gotas.cantidad / 60 * (.3 + .7 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), (.4 + .6 * inside) * cfg.gotas.vol);
+  if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside) * act.selva) birdCall((1 - inside) * vida * cfg.selva.vol);
+  if (cfg.gotas.on && Math.random() < dt * vida * cfg.gotas.cantidad / 60 * (.3 + .7 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), (.4 + .6 * inside) * cfg.gotas.vol);
   if (cfg.azul.on && kw > .05 && Math.random() < dt * cfg.azul.cantidad / 60 * kw * act.azul) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, (.6 + .6 * kw) * cfg.azul.vol); }
 }
 function strike(freq, vol = .35) {
@@ -716,6 +866,7 @@ const touch = () => {
   const hit = caster.intersectObjects(slots.map(x => x.group), true).find(h => h.object.visible && !h.object.isLine);
   const at = hit ? hit.point : camera.position.clone().add(cursorRay().clone().multiplyScalar(4));
   scratch(at, cfg.tocar.vol);
+  if (hit && !touch.dicho) { touch.dicho = true; susurrar('Mantenla presionada y frótala.'); }
   const [d, tip] = nearest(emit.tips, at);
   if (tip && d < 6 && bufs.vibra.length) playPiece(tip, cfg.tocar.vol * .6);
 };
@@ -748,6 +899,9 @@ function renderPanel() {
   let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
     <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
     <div class="hd">forma</div><div class="s"><button id="sSeed">otra forma</button><button onclick="location.href='seleccion.html'">elegir modelos</button><span class="note" id="sSeedN"> semilla ${cfg.semilla}</span>${slider('forma.figura', 'figura: nudo, espiral, meandro', 0, 2, 1)}${slider('forma.espacio', 'espacio entre modelos', .3, 4, .05)}${slider('forma.pliegue', 'pliegue', 0, 2, .05)}${slider('forma.altura', 'altura', 0, 2, .05)}${slider('forma.desorden', 'desorden', 0, 3, .05)}${slider('flota', 'flotar', 0, 3, .05)}${slider('hilos', 'hilos de cristal', 0, 3, .05)}</div>
+    <div class="hd">extracción</div><div class="s"><div class="note">Ensayo: ver el cenote como quedará. No toca lo que la gente se ha llevado.</div>
+      <button data-vacio="real">lo real</button><button data-vacio="10">10 %</button><button data-vacio="50">50 %</button><button data-vacio="90">90 %</button><button data-vacio="100">100 %</button>
+      <div class="note" id="sPz"></div><button id="sVaciar">devolver todas las piezas</button></div>
     <div class="hd">oscuridad</div><div class="s">${slider('oscuridad', 'donde no toca la luz', 0, 1, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
     <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
@@ -764,6 +918,9 @@ function renderPanel() {
     save(); if (a === 'forma' && slots.length) rearrange();
   });
   body.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => setNav(b.dataset.nav));
+  body.querySelectorAll('[data-vacio]').forEach(b => b.onclick = () => simular(b.dataset.vacio === 'real' ? null : +b.dataset.vacio));
+  document.getElementById('sVaciar').onclick = async () => { await memoria.vaciar(); piezas.bits = await memoria.leer(); simular(null); };
+  contarPiezas();
   document.getElementById('sCopy').onclick = async () => {
     const txt = JSON.stringify(cfg, null, 2), out = document.getElementById('sOut');
     try { await navigator.clipboard.writeText(txt); out.textContent = 'Copiada.'; } catch (e) { out.textContent = txt; }
@@ -796,7 +953,7 @@ addEventListener('keyup', e => { keys[e.code] = false; });
 const start = document.getElementById('start');
 for (const el of start.querySelectorAll('.t, .q')) el.innerHTML = [...el.textContent].map(ch => `<span class="l">${ch}</span>`).join('');
 start.querySelectorAll('.l').forEach(l => l.style.transitionDelay = (Math.random() * 1.3).toFixed(2) + 's'); // each letter sinks in its own time
-start.addEventListener('click', () => { audio(); start.classList.add('hunde'); setTimeout(() => start.style.display = 'none', 5000); }, { once: true });
+start.addEventListener('click', () => { audio(); start.classList.add('hunde'); setTimeout(() => start.style.display = 'none', 5000); setTimeout(() => susurrar(piezas.fuera >= TOTAL ? 'No queda nada.' : 'Acércate a la roca. Mantenla presionada y frótala.', 9000), 4500); }, { once: true });
 
 /* the controls are hidden from visitors. Typing the secret word anywhere shows or hides them again (remembered in this browser).
    The code is public, so only a hash of the word is kept here. To change it: echo -n "palabra" | sha256sum, and paste the result. */
@@ -828,7 +985,7 @@ function setNav(k, quiet) {
   if (!quiet) { msg(HINTS[k]); clearTimeout(setNav.tm); setNav.tm = setTimeout(() => msg(''), 7000); }
 }
 cv.addEventListener('pointermove', e => {
-  aim(e); hover = true; if (!drag) return;
+  aim(e); hover = true; if (frote) { if (e.isPrimary) mover(e); return; } if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
   if (cfg.nav === 'flotar') {
     if (drag.b === 2) { const rt = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); vel.addScaledVector(rt, dx * .012); vel.y -= dy * .012; }
@@ -840,10 +997,12 @@ cv.addEventListener('pointerdown', e => {
   audio(); aim(e); hover = true; fly = null; downT = performance.now(); downX = e.clientX; downY = e.clientY;
   drag = { b: e.button, x: e.clientX, y: e.clientY, moved: 0 };
   if (cfg.nav !== 'orbitar') try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+  if (e.button === 0 && e.isPrimary) apoyar(e); else soltar();
 });
+addEventListener('pointercancel', () => { soltar(); drag = null; });
 addEventListener('pointerup', e => {
   if (e.button === 0 && performance.now() - downT < 250 && Math.hypot(e.clientX - downX, e.clientY - downY) < 5) touch();
-  drag = null; if (e.pointerType === 'touch') hover = false;
+  soltar(); drag = null; if (e.pointerType === 'touch') hover = false;
 });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 const _ray = new THREE.Vector3(), caster = new THREE.Raycaster();
@@ -858,6 +1017,7 @@ cv.addEventListener('wheel', e => {
 }, { passive: false });
 let fly = null; // a target and camera position to glide to
 cv.addEventListener('dblclick', e => {
+  if (frote?.activo) return;
   if (cfg.nav !== 'orbitar') return;
   aim(e); caster.setFromCamera(new THREE.Vector2(mx, my), camera);
   const hit = caster.intersectObjects(slots.map(x => x.group), true).find(h => h.object.visible && !h.object.isLine);
@@ -914,6 +1074,7 @@ document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
 const q = new URLSearchParams(location.search);
 if (q.get('luz') === 'sol') bSun.onclick();
 if (q.get('lectura')) document.querySelector(`[data-m="${q.get('lectura')}"]`)?.onclick();
+if (q.get('vacio')) simular(+q.get('vacio')); // ?vacio=50 shows the cenote half emptied, for the figures of the paper
 if (q.has('sinportada')) start.style.display = 'none';
 if (q.get('cam')) { const c = q.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); setLook(c[3] || 0, c[4] || 0); }
 if (q.get('nav')) cfg.nav = q.get('nav');
@@ -961,7 +1122,7 @@ function frame() {
     x.group.rotation.set(x.rot.x + Math.sin(t * .05 + q) * .05 * fl, x.rot.y + Math.sin(t * .04 + q * 2.3) * .05 * fl, x.rot.z); x.group.updateMatrixWorld(true); }
   threadMat.uniforms.time.value = t; threadMat.uniforms.lampDir.value.copy(lampAim).transformDirection(camera.matrixWorld);
   threadMat.uniforms.sunDir.value.subVectors(sun.position, sun.target.position).normalize(); threadMat.uniforms.sunK.value = sun.intensity / 320; threadMat.uniforms.glow.value = cfg.hilos;
-  updateThreads();
+  frotar(dt, t); updateThreads();
   for (const s of slots) if (s.views) s.views.net.children[0].material.opacity = (mode === 'net' ? .3 : .06) + .04 * Math.sin(t * .7 + s.seed);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
