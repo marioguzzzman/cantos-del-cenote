@@ -1,10 +1,17 @@
 {
-  "volumen": 1,
-  "eco": 2,
-  "gotas": { "on": true, "vol": 0.9, "cantidad": 5 },
-  "azul": { "on": true, "vol": 0.95, "cantidad": 3 },
-  "canto": { "on": true, "vol": 0.15 },
+  "nav": "orbitar",
+  "vaiven": 1,
+  "luz": { "brillo": 1.45, "apertura": 7, "suavidad": 1 },
+  "volumen": 0.2,
+  "eco": 0.85,
+  "gotas": { "on": true, "vol": 0.6, "cantidad": 8 },
+  "azul": { "on": true, "vol": 0.65, "cantidad": 3 },
+  "vibra": { "on": true, "vol": 0.2 },
+  "lenta": { "on": true, "vol": 0.45 },
+  "granos": { "on": true, "vol": 0.45, "cantidad": 3 },
+  "cantos": { "on": true, "vol": 0.8 },
+  "canto": { "on": true, "vol": 0.25 },
   "selva": { "on": true, "vol": 0.8 },
-  "fondo": { "on": true, "vol": 2 },
-  "tocar": { "on": true, "vol": 1 }
+  "fondo": { "on": true, "vol": 0.15 },
+  "tocar": { "on": true, "vol": 0.1 }
 }
