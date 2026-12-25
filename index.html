@@ -516,16 +516,23 @@ function rotate() { // draw at most cfg.capas layers at random, weighted by how 
   }
   const now = document.getElementById('sNow'); if (now) now.textContent = 'sonando: gotas' + playing.map(k => ', ' + SOUNDS.find(x => x[0] === k)[1]).join('');
 }
+/* the ear follows the camera a little behind it, never faster than a swimmer, so a quick move
+   doesn't throw the sounds at you: the mix catches up over "suavidad" seconds */
+const ear = new THREE.Vector3(); let earSet = false;
 function updateSound(dt) {
-  if (!AC) return; const t = AC.currentTime, L = AC.listener, cp = camera.position;
+  if (!AC) return; const t = AC.currentTime, L = AC.listener, S = Math.max(.05, cfg.suavidad);
+  if (!earSet) { ear.copy(camera.position); earSet = true; }
+  const step = camera.position.clone().sub(ear).multiplyScalar(1 - Math.exp(-dt / S)), maxStep = dt * 12 / Math.max(.3, S);
+  if (step.length() > maxStep) step.setLength(maxStep);
+  const cp = ear.add(step), tc = x => x * (.4 + S * .6); // level changes stretch with the softness
   camera.getWorldDirection(_fw); _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
   if (L.positionX) { L.positionX.value = cp.x; L.positionY.value = cp.y; L.positionZ.value = cp.z; L.forwardX.value = _fw.x; L.forwardY.value = _fw.y; L.forwardZ.value = _fw.z; L.upX.value = _up.x; L.upY.value = _up.y; L.upZ.value = _up.z; }
   else { L.setPosition(cp.x, cp.y, cp.z); L.setOrientation(_fw.x, _fw.y, _fw.z, _up.x, _up.y, _up.z); }
   const place = (v, list, inner, outer, top) => {
     const [d, at] = nearest(list, cp); if (!at) { v.level.gain.setTargetAtTime(0, t, .5); return 0; }
     const k = near01(d, inner, outer);
-    v.pan.positionX.setTargetAtTime(at.x, t, .4); v.pan.positionY.setTargetAtTime(at.y, t, .4); v.pan.positionZ.setTargetAtTime(at.z, t, .4);
-    v.level.gain.setTargetAtTime(k * top, t, .6); return k;
+    v.pan.positionX.setTargetAtTime(at.x, t, tc(.4)); v.pan.positionY.setTargetAtTime(at.y, t, tc(.4)); v.pan.positionZ.setTargetAtTime(at.z, t, tc(.4));
+    v.level.gain.setTargetAtTime(k * top, t, tc(.6)); return k;
   };
   if (t > zoneT) { measureZone(cp); zoneT = t + .5;
     const lead = ROTATING.filter(k => cfg[k].on).sort((a, b) => affinity[b]() - affinity[a]())[0] || '';
@@ -539,8 +546,8 @@ function updateSound(dt) {
   // each vibration voice sits at one of the three nearest stalactites, so walking among them mixes the cuts
   const byDist = emit.tips.map(v => [v.distanceTo(cp), v]).sort((x, y) => x[0] - y[0]);
   vib.forEach((v, i) => { const e = byDist[i]; if (!e) { v.level.gain.setTargetAtTime(0, t, .5); return; }
-    v.pan.positionX.setTargetAtTime(e[1].x, t, .4); v.pan.positionY.setTargetAtTime(e[1].y, t, .4); v.pan.positionZ.setTargetAtTime(e[1].z, t, .4);
-    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, .6); });
+    v.pan.positionX.setTargetAtTime(e[1].x, t, tc(.4)); v.pan.positionY.setTargetAtTime(e[1].y, t, tc(.4)); v.pan.positionZ.setTargetAtTime(e[1].z, t, tc(.4));
+    v.level.gain.setTargetAtTime(near01(e[0], 2, 15) * [1, .7, .5][i] * on('vibra'), t, tc(.6)); });
   place(lenta, emit.tips, 3, 24, .8 * on('lenta'));
   const kg = place(granos, emit.tips, 2, 12, on('granos'));
   if (cfg.granos.on && kg > .02) for (let n = 0, m = cfg.granos.cantidad * dt * kg * act.granos; n < 4 && Math.random() < m - n; n++) grain(granos, 1);
@@ -548,8 +555,8 @@ function updateSound(dt) {
   bed.gain.setTargetAtTime(on('fondo'), t, .5);
   // far from the rock: the jungle. Inside: silence, drops, echo
   const [dIn] = nearest(emit.body, cp), inside = emit.body.length ? near01(dIn, 2, 16) : 0;
-  jungle.gain.setTargetAtTime(.9 * (1 - inside) * on('selva'), t, 1.2); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, 1.2);
-  send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, .8); // closed places echo more
+  jungle.gain.setTargetAtTime(.9 * (1 - inside) * on('selva'), t, tc(1.2)); jungle.muf.frequency.setTargetAtTime(9000 - 8400 * inside, t, tc(1.2));
+  send.gain.setTargetAtTime((.35 + .5 * inside + 1.1 * zone.closed) * cfg.eco, t, tc(.8)); // closed places echo more
   if (cfg.selva.on && Math.random() < dt * .7 * (1 - inside) * act.selva) birdCall((1 - inside) * cfg.selva.vol);
   if (cfg.gotas.on && Math.random() < dt * cfg.gotas.cantidad / 60 * (.3 + .7 * inside)) plink(new THREE.Vector3(cp.x + (Math.random() - .5) * 20, cp.y - 2 - Math.random() * 6, cp.z + (Math.random() - .5) * 20), (.4 + .6 * inside) * cfg.gotas.vol);
   if (cfg.azul.on && kw > .05 && Math.random() < dt * cfg.azul.cantidad / 60 * kw * act.azul) { const w = emit.water[Math.floor(Math.random() * emit.water.length)], [, at] = nearest(emit.water, cp); plink(Math.random() < .7 ? at : w, (.6 + .6 * kw) * cfg.azul.vol); }
@@ -607,7 +614,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, suavidad: 1.5, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -623,7 +630,7 @@ function renderPanel() {
     <div class="hd">oscuridad</div><div class="s">${slider('oscuridad', 'donde no toca la luz', 0, 1, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
     <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
-    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
+    <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('suavidad', 'suavidad (s)', 0, 5, .1)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
   for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : (k === 'granos' ? slider(k + '.cantidad', 'por segundo', 0, 40, 1) : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1))}</div>`;
   h += `<div class="note">Se guarda en este navegador. Para que sea la configuración de todos, copia y pega el texto en sonidos/config.json del repositorio.</div>
     <button id="sCopy">copiar configuración</button><button id="sReset">restablecer</button><div class="note" id="sOut"></div>`;
