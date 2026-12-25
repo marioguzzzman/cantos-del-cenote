@@ -564,13 +564,34 @@ function strike(freq, vol = .35) {
 }
 function playPiece(at, vol) { // touching a stalactite: a few seconds of its recorded vibration, from where it hangs
   const b = pickBuf('vibra'), t = AC.currentTime, len = 2.5 + Math.random() * 2, src = AC.createBufferSource(), g = gain(0);
-  const p = new PannerNode(AC, { panningModel: 'HRTF', refDistance: 3, rolloffFactor: .6 }); p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
+  const p = new PannerNode(AC, { panningModel: 'HRTF', rolloffFactor: 0 }); p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.9 * vol, t + .08); g.gain.setTargetAtTime(0, t + len * .5, len * .2);
   src.buffer = b; src.connect(g).connect(p); p.connect(master); p.connect(gain(1.2)).connect(send); src.start(t, Math.random() * (b.duration - len - .5), len + 1);
 }
 // touching the rock: near a stalactite it plays its recorded vibration, or else rings in the chant's own key
-const touch = () => { if (!cfg.tocar.on) return; const [d] = nearest(emit.chant, camera.position);
-  if (d < 8 && bufs.vibra.length) { const [, at] = nearest(emit.tips.length ? emit.tips : emit.chant, camera.position); playPiece(at, cfg.tocar.vol); return; } strike(d < 8 ? [146.83, 220, 293.66][Math.floor(Math.random() * 3)] : 160 + Math.max(0, Math.min(1, (camera.position.y + 8) / 14)) * 380, .35 * cfg.tocar.vol); };
+function scratch(at, vol) { // a hand rubbing rock: grains of friction, a little stone resonance, heard wherever you are
+  const t = AC.currentTime, len = .35 + Math.random() * .6, src = AC.createBufferSource(); src.buffer = noiseBuf(2);
+  const hp = filt('highpass', 1200), bp = filt('bandpass', 2200 + Math.random() * 2600, 1.2), stone = filt('bandpass', 280 + Math.random() * 300, 7);
+  const env = gain(0), body = gain(.35), out = gain(vol * 1.6), p = new PannerNode(AC, { panningModel: 'HRTF', rolloffFactor: 0 });
+  p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
+  // the grain: the level jumps many times a second, as fingertips catch and slip
+  env.gain.setValueAtTime(0, t);
+  for (let u = 0; u < len; u += .018 + Math.random() * .045) env.gain.setValueAtTime((.25 + Math.random() * .75) * Math.sin(Math.PI * u / len), t + u);
+  env.gain.setValueAtTime(0, t + len);
+  src.connect(hp).connect(bp).connect(env); src.connect(stone).connect(body).connect(env);
+  env.connect(out).connect(p); p.connect(master); p.connect(gain(.8)).connect(send);
+  src.start(t, Math.random()); src.stop(t + len + .05);
+}
+// touching the rock: a scratch where the cursor meets the rock; near a stalactite, its recorded vibration answers softly
+const touch = () => {
+  if (!cfg.tocar.on || !AC) return;
+  caster.setFromCamera(new THREE.Vector2(mx, my), camera);
+  const hit = caster.intersectObjects(slots.map(x => x.group), true).find(h => h.object.visible && !h.object.isLine);
+  const at = hit ? hit.point : camera.position.clone().add(cursorRay().clone().multiplyScalar(4));
+  scratch(at, cfg.tocar.vol);
+  const [d, tip] = nearest(emit.tips, at);
+  if (tip && d < 6 && bufs.vibra.length) playPiece(tip, cfg.tocar.vol * .6);
+};
 
 /* ---------- sound settings: a panel to tune each layer, kept in this browser ---------- */
 const NAV = [['orbitar', 'orbitar'], ['flotar', 'flotar'], ['apuntar', 'apuntar'], ['deriva', 'deriva']];
@@ -586,7 +607,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, color: 0 }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -600,7 +621,7 @@ function renderPanel() {
   let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
     <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
-    <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'movimiento', 0, 4, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div>
+    <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
     <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
   for (const [k, label, , , n] of SOUNDS) h += `<div class="s ${cfg[k].on ? '' : 'off'}"><label><input type="checkbox" data-p="${k}.on" ${cfg[k].on ? 'checked' : ''}>${label}</label>${slider(k + '.vol', 'volumen', 0, 2, .05)}${n === undefined ? '' : (k === 'granos' ? slider(k + '.cantidad', 'por segundo', 0, 40, 1) : slider(k + '.cantidad', 'por minuto', 0, k === 'azul' ? 120 : 60, 1))}</div>`;
   h += `<div class="note">Se guarda en este navegador. Para que sea la configuración de todos, copia y pega el texto en sonidos/config.json del repositorio.</div>
@@ -766,13 +787,24 @@ function frame() {
   lamp.intensity += ((sunOn ? 10 : 140 * cfg.luz.brillo * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
   const S = cfg.sol, ap = S.apertura * Math.PI / 180, wide = Math.tan(ap) / Math.tan(.22);
   sun.angle = ap; sun.color.lerpColors(SUN_WARM, SUN_COOL, S.color); shaftMat.color.lerpColors(SHAFT_WARM, SUN_COOL, S.color);
-  sun.intensity += ((sunOn ? 320 * S.brillo : 0) - sun.intensity) * .05;
+  // clouds: now and then the light dims or goes almost dark, then returns
+  const cv0 = vn(sunDrift * .045, 3.1, 7.7) * .65 + vn(sunDrift * .13, 9.2, 1.3) * .35, cover = Math.max(0, Math.min(1, (cv0 - .62 + .5 * S.nubes) / .25));
+  const clear = 1 - cover * Math.min(1, S.nubes * 1.4) * .93;
+  sun.intensity += ((sunOn ? 320 * S.brillo * clear : 0) - sun.intensity) * .05;
   ambient.intensity += ((sunOn ? .35 * S.ambiente : .1) - ambient.intensity) * .05;
-  shaftMat.opacity += ((sunOn ? .07 * S.haz : 0) - shaftMat.opacity) * .05;
-  shaft.scale.set(wide, 1, wide);
+  shaftMat.opacity += ((sunOn ? .07 * S.haz * clear : 0) - shaftMat.opacity) * .05;
+  shaft.scale.x = shaft.scale.z = wide;
   sunDrift += dt * S.movimiento; // the mouth of the cenote lets the light wander
-  shaft.position.x = slots[0].pos.x + Math.sin(sunDrift * .05) * 1.5; shaft.position.z = slots[0].pos.z + Math.cos(sunDrift * .037) * 1.2;
-  sun.position.x = shaft.position.x; sun.position.z = shaft.position.z;
+  // the light travels across the mouth of the cenote, the way the sun crosses the sky
+  // with "vuelta completa" it circles the whole scene, passing below too, so there is no clear up or down
+  const R = S.recorrido, c0 = slots[0].pos, wob = new THREE.Vector3((Math.sin(sunDrift * .021) * 6 + Math.sin(sunDrift * .05) * 1.5) * R, 0, (Math.cos(sunDrift * .017) * 4 + Math.cos(sunDrift * .037) * 1.2) * R);
+  if (S.circulo) {
+    const th = sunDrift * .012, ph = sunDrift * .004;
+    sun.position.set(c0.x + Math.sin(th) * Math.cos(ph) * 40, c0.y + Math.cos(th) * 40, c0.z + Math.sin(th) * Math.sin(ph) * 40);
+    sun.target.position.copy(c0).addScaledVector(wob, .3);
+  } else { sun.position.set(c0.x + wob.x, 40, c0.z + wob.z); sun.target.position.copy(c0); }
+  const beam = new THREE.Vector3().subVectors(sun.position, sun.target.position), bl = beam.length();
+  shaft.position.copy(sun.target.position).addScaledVector(beam, .55); shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), beam.normalize()); shaft.scale.y = bl / 46;
   scene.fog.density = sunOn ? .012 : .02;
   for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 : .12) - m.emissiveIntensity) * .05;
   if (bridges) bridges.material.opacity = .3 + .2 * Math.sin(t * .45);
