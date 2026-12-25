@@ -392,8 +392,8 @@ function audio() {
     send.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(sp).connect(gain(.5)).connect(master); lp.connect(gain(.3)).connect(rev);
   }
   // bed: inside, almost silence. Only the low breath of the cave and a hush of air
-  bed = gain(1); bed.connect(master); bed.connect(send);
-  loopNoise().connect(filt('lowpass', 90)).connect(gain(.07)).connect(bed);
+  bed = gain(1); bed.connect(master); bed.connect(send); bed.synth = gain(1); bed.synth.connect(bed);
+  loopNoise().connect(filt('lowpass', 90)).connect(gain(.07)).connect(bed.synth);
   loopNoise().connect(filt('bandpass', 700, .6)).connect(gain(.004)).connect(send);
   // outside: the jungle. Insects, crickets, leaves, and birds (see birdCall). It is muffled as you go in
   jungle = gain(0); jungle.muf = filt('lowpass', 9000); jungle.connect(jungle.muf).connect(master); jungle.muf.connect(gain(.08)).connect(send);
@@ -429,7 +429,7 @@ async function recording(name, v) {
     try {
       const r = await fetch(`sonidos/${name}.${ext}`); if (!r.ok) continue;
       const buf = await AC.decodeAudioData(await r.arrayBuffer()), src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
-      if (v) { v.synth.gain.setTargetAtTime(0, AC.currentTime, 1); src.connect(v.input); } else src.connect(gain(.6)).connect(bed);
+      if (v) { v.synth.gain.setTargetAtTime(0, AC.currentTime, 1); src.connect(v.input); } else { bed.synth.gain.setTargetAtTime(0, AC.currentTime, 1); src.connect(gain(.6)).connect(bed); }
       src.start(); console.log(`sonido: sonidos/${name}.${ext}`); return;
     } catch (e) { /* keep the synthesized voice */ }
   }
