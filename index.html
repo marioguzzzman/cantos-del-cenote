@@ -66,8 +66,8 @@
 <details id="snd"><summary>ajustes</summary><div id="sndBody"></div></details>
 <div id="ui">
   <h1>Cantos del cenote</h1>
-  <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun">sol cenital</button></div>
-  <div class="row"><span>lectura</span><button data-m="entera" class="on">entera</button><button data-m="full">malla</button><button data-m="frag">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
+  <div class="row"><span>luz</span><button id="lLamp" class="on">linterna</button><button id="lSun" class="on">sol cenital</button></div>
+  <div class="row"><span>lectura</span><button data-m="sola" class="on">cambia sola</button><button data-m="full">malla</button><button data-m="frag">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
   <div class="hint">Teclas 1 a 4 para cambiar la navegación: orbitar, flotar, apuntar, deriva. Un clic corto toca la roca, y la linterna sigue al ratón. La navegación, la linterna y el sonido se ajustan en el panel «ajustes», arriba a la derecha. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
 </div>
 <div id="start"><div class="t">Cantos del cenote</div><div class="q">¿Quién habla por el cenote?</div><div class="carga"></div></div>
@@ -263,7 +263,7 @@ function startView() { // stand on the path between the first two models, facing
   const mid = a.pos.clone().lerp(b.pos, .5), away = mid.clone().sub(CENTER).setLength(Math.max(SIZES[a.name] || 3, SIZES[b.name] || 3) * SCALE * .9);
   camera.position.copy(mid).add(away); controls.target.copy(mid); controls.update();
 }
-let mode = 'entera'; // the whole rock with its net: the only holes are the ones people leave
+let mode = 'sola'; // each rock starts whole and now and then turns to fragments or dust by itself (see lecturas)
 function setScan(slot, geo, size, mat = meshMat) {
   const s = slots[slot]; scene.remove(s.group); s.group = new THREE.Group(); s.group.position.copy(s.pos); s.size = size;
   if (!geo.attributes.color) { const c = new Float32Array(geo.attributes.position.count * 3).fill(.75); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
@@ -275,6 +275,7 @@ function setScan(slot, geo, size, mat = meshMat) {
     points: pointsObj(tri),
     net: netObj(tri, size),
   };
+  prepararDisolver(s);
   for (const k in s.views) { s.views[k].visible = false; s.group.add(s.views[k]); }
   // water at the bottom of each chamber
   const box = new THREE.Box3().setFromBufferAttribute(tri.attributes.position);
@@ -341,8 +342,42 @@ function updateThreads() {
   });
   bridges.geometry.attributes.position.needsUpdate = true;
 }
+/* the readings, by themselves: as you travel, a rock near you loosens into fragments, or wholly into dust, and closes again.
+   Where the stone is not drawn its dust stays, in the rock's own colours, so a reading never looks like a hole: a hole that someone
+   left has nothing in it. The net of white lines is not among them; it stays only in the hidden controls. */
+const LECTURA = { entera: 0, fragmentos: .47, puntos: 1 };
+function prepararDisolver(s) { // one threshold per triangle, from the same noise that draws the fragments: below the cut, stone turns to dust
+  const full = s.views.full, pts = s.views.points; s.disuelve = null; if (!full.isMesh || full.material === meshMat) return;
+  const p = full.geometry.attributes.position, n = p.count / 3, um = new Float32Array(n);
+  for (let t = 0; t < n; t++) { let x = 0, y = 0, z = 0; for (let j = 0; j < 3; j++) { x += p.getX(t * 3 + j) / 3; y += p.getY(t * 3 + j) / 3; z += p.getZ(t * 3 + j) / 3; } um[t] = Math.max(.001, Math.min(.999, fbm(x * .35 + s.seed, y * .35, z * .35))); }
+  const corte = { value: 0 };
+  for (const [o, tri, dir] of [[full, null, '<'], [pts, pts.geometry.userData.tri, '>=']]) {
+    const c = o.geometry.attributes.position.count; o.geometry.setAttribute('umbral', new THREE.BufferAttribute(Float32Array.from({ length: c }, (_, i) => um[tri ? tri[i] : Math.floor(i / 3)]), 1));
+    o.material.onBeforeCompile = sh => { sh.uniforms.corte = corte;
+      sh.vertexShader = 'attribute float umbral; varying float vUmbral;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vUmbral = umbral;');
+      sh.fragmentShader = 'uniform float corte; varying float vUmbral;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n if (vUmbral ${dir} corte) discard;`); };
+    o.material.customProgramCacheKey = () => 'umbral' + dir; o.material.needsUpdate = true;
+  }
+  s.disuelve = { corte, va: 0, meta: 'entera', espera: 25 + 50 * h3(s.seed, 4, 2), ultima: h3(s.seed, 8, 1) < .5 ? 'puntos' : 'fragmentos' };
+}
+function disolver(s, k) { // the far "tal vez" rocks, and the hidden "puntos" reading, are always all dust
+  const solo = s.quizas || mode === 'points'; s.disuelve.corte.value = solo ? 1 : k; if (mode === 'sola' && !s.quizas) s.views.points.visible = k > 0;
+}
+const _antes = new THREE.Vector3(); let paso = 0;
+function lecturas(dt) {
+  const v = camera.position.distanceTo(_antes) / Math.max(dt, .001); _antes.copy(camera.position); paso += (Math.min(1, v / 2.5) - paso) * Math.min(1, dt * 2);
+  if (mode !== 'sola') return; const viaje = dt * (.2 + 1.6 * paso); // time passes slowly for the readings while you stay still, faster as you travel
+  const cerca = slots.filter(s => s.disuelve && !s.quizas && s.group.position.distanceTo(camera.position) < s.size * .5 + 30), abiertas = cerca.filter(s => s.disuelve.meta !== 'entera').length;
+  for (const s of slots) { const d = s.disuelve; if (!d || s.quizas) continue;
+    if (frote?.s === s || (enMano?.s === s && !enMano.se)) { d.meta = 'entera'; d.espera = Math.max(d.espera, 20); } // under the hand the rock is whole
+    else if (d.meta !== 'entera') { if ((d.espera -= viaje) <= 0) { d.meta = 'entera'; d.espera = 40 + 50 * Math.random(); } }
+    else if (cerca.includes(s) && (d.espera = Math.max(0, d.espera - viaje)) === 0 && abiertas < Math.max(1, Math.ceil(cerca.length / 3)) && !lecturas.turno) { d.meta = d.ultima = d.ultima === 'puntos' ? 'fragmentos' : 'puntos'; d.espera = 16 + 14 * Math.random(); lecturas.turno = 4; }
+    const m = LECTURA[d.meta], rapido = frote?.s === s ? 6 : 1; d.va = m > d.va ? Math.min(m, d.va + dt * .1) : Math.max(m, d.va - dt * .1 * rapido); disolver(s, d.va); }
+  lecturas.turno = Math.max(0, (lecturas.turno || 0) - dt); // never two at the same moment
+}
 function applyMode() {
-  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = s.quizas ? k === 'points' : (k === mode) || (k === 'full' && mode === 'entera') || (k === 'net' && (mode === 'frag' || mode === 'entera'));
+  for (const s of slots) if (s.views) for (const k in s.views) s.views[k].visible = s.quizas ? k === 'points' : (k === mode) || (k === 'full' && mode === 'sola') || (k === 'net' && mode === 'frag');
+  for (const s of slots) if (s.disuelve) disolver(s, mode === 'sola' ? s.disuelve.va : 0);
 }
 // no generated stand-in caves here: only the real scans appear, so nothing can be mistaken for them
 sun.target.position.copy(CENTER); shaft.position.set(CENTER.x, 18, CENTER.z);
@@ -1074,14 +1109,14 @@ function moveCamera(dt, t) {
 
 /* ---------- ui ---------- */
 const bLamp = document.getElementById('lLamp'), bSun = document.getElementById('lSun');
-let light = 'lamp';
-bLamp.onclick = () => { light = 'lamp'; bLamp.classList.add('on'); bSun.classList.remove('on'); };
-bSun.onclick = () => { light = 'sun'; bSun.classList.add('on'); bLamp.classList.remove('on'); };
+const luces = { lamp: true, sun: true }; // the lantern in your hand and the light that circles the cenote, both at once
+const prender = (k, b, v) => { luces[k] = v; b.classList.toggle('on', v); };
+bLamp.onclick = () => prender('lamp', bLamp, !luces.lamp); bSun.onclick = () => prender('sun', bSun, !luces.sun);
 document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
   mode = b.dataset.m; document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); applyMode();
 });
 const q = new URLSearchParams(location.search);
-if (q.get('luz') === 'sol') bSun.onclick();
+if (q.get('luz') === 'sol') prender('lamp', bLamp, false); if (q.get('luz') === 'linterna') prender('sun', bSun, false);
 if (q.get('lectura')) document.querySelector(`[data-m="${q.get('lectura')}"]`)?.onclick();
 if (q.get('vacio')) simular(+q.get('vacio')); // ?vacio=50 shows the cenote half emptied, for the figures of the paper
 if (q.has('sinportada')) start.style.display = 'none';
@@ -1099,9 +1134,9 @@ function frame() {
   lampAim.lerp(cursorRay().clone().transformDirection(camera.matrixWorldInverse), .15);
   lamp.target.position.copy(lampAim);
   updateSound(dt);
-  const sunOn = light === 'sun';
+  const sunOn = luces.sun, lampOn = luces.lamp, fondo = lampOn ? .65 : 1; // with the lantern lit, the sun leaves the shadows darker, so there is something to discover
   lamp.angle = cfg.luz.apertura * Math.PI / 180; lamp.penumbra = cfg.luz.suavidad;
-  lamp.intensity += ((sunOn ? 10 : 140 * cfg.luz.brillo * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
+  lamp.intensity += ((!lampOn ? (sunOn ? 10 : 0) : 140 * cfg.luz.brillo * (1 + .04 * Math.sin(t * 9) + .03 * Math.sin(t * 23))) - lamp.intensity) * .08;
   const S = cfg.sol, ap = S.apertura * Math.PI / 180, wide = Math.tan(ap) / Math.tan(.22);
   sun.angle = ap; sun.color.lerpColors(SUN_WARM, SUN_COOL, S.color); shaftMat.color.lerpColors(SHAFT_WARM, SUN_COOL, S.color);
   // clouds: now and then the light dims or goes almost dark, then returns
@@ -1109,7 +1144,7 @@ function frame() {
   const clear = 1 - cover * Math.min(1, S.nubes * 1.4) * .93;
   sun.intensity += ((sunOn ? 320 * S.brillo * clear : 0) - sun.intensity) * .05;
   const lit = 1 - cfg.oscuridad; // how much of the rock shows where no light reaches
-  ambient.intensity += ((sunOn ? .35 * S.ambiente : .1) * lit - ambient.intensity) * .05;
+  ambient.intensity += ((sunOn ? Math.max(.1, .35 * S.ambiente * fondo) : .1) * lit - ambient.intensity) * .05;
   shaftMat.opacity += ((sunOn ? .07 * S.haz * clear : 0) - shaftMat.opacity) * .05;
   shaft.scale.x = shaft.scale.z = wide;
   sunDrift += dt * S.movimiento; // the mouth of the cenote lets the light wander
@@ -1123,15 +1158,15 @@ function frame() {
   } else { sun.position.set(c0.x + wob.x, 90, c0.z + wob.z); sun.target.position.copy(c0); }
   const beam = new THREE.Vector3().subVectors(sun.position, sun.target.position), bl = beam.length();
   shaft.position.copy(sun.target.position).addScaledVector(beam, .55); shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), beam.normalize()); shaft.scale.y = bl / 46;
-  scene.fog.density = sunOn ? .012 : .02;
-  for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 * Math.min(1, S.ambiente) : .12) * lit * lit - m.emissiveIntensity) * .05;
+  scene.fog.density = sunOn ? (lampOn ? .015 : .012) : .02;
+  for (const m of scanMats) m.emissiveIntensity += ((sunOn ? Math.max(.12, .55 * Math.min(1, S.ambiente) * fondo) : .12) * lit * lit - m.emissiveIntensity) * .05;
   const fl = cfg.flota; // each rock drifts on its own slow current
   for (const x of slots) if (x.views) { const q = x.seed * 3.1;
     x.group.position.set(x.pos.x + Math.sin(t * .11 + q) * .6 * fl, x.pos.y + Math.sin(t * .09 + q * 1.7) * .6 * fl, x.pos.z + Math.sin(t * .13 + q * .6) * .6 * fl);
     x.group.rotation.set(x.rot.x + Math.sin(t * .05 + q) * .05 * fl, x.rot.y + Math.sin(t * .04 + q * 2.3) * .05 * fl, x.rot.z); x.group.updateMatrixWorld(true); }
   threadMat.uniforms.time.value = t; threadMat.uniforms.lampDir.value.copy(lampAim).transformDirection(camera.matrixWorld);
   threadMat.uniforms.sunDir.value.subVectors(sun.position, sun.target.position).normalize(); threadMat.uniforms.sunK.value = sun.intensity / 320; threadMat.uniforms.glow.value = cfg.hilos;
-  frotar(dt, t); updateThreads();
+  lecturas(dt); frotar(dt, t); updateThreads();
   for (const s of slots) if (s.views) s.views.net.children[0].material.opacity = (mode === 'net' ? .3 : .06) + .04 * Math.sin(t * .7 + s.seed);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
