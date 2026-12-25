@@ -1,17 +1,18 @@
 {
   "nav": "orbitar",
   "vaiven": 0.9,
-  "oscuridad": 0.5,
+  "oscuridad": 0.4,
+  "suavidad": 1.5,
   "luz": {
-    "brillo": 0.25,
-    "apertura": 8,
+    "brillo": 0.35,
+    "apertura": 13,
     "suavidad": 1
   },
   "sol": {
-    "brillo": 0,
+    "brillo": 0.15,
     "apertura": 17,
     "haz": 0.25,
-    "ambiente": 0.8,
+    "ambiente": 0.65,
     "movimiento": 1.4,
     "recorrido": 0,
     "nubes": 0.4,
