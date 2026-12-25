@@ -607,7 +607,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -620,6 +620,7 @@ function slider(path, label, min, max, step) {
 function renderPanel() {
   let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
     <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
+    <div class="hd">oscuridad</div><div class="s">${slider('oscuridad', 'donde no toca la luz', 0, 1, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
     <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
     <div class="hd">sonido</div><div class="s">${slider('volumen', 'volumen', 0, 1.5, .05)}${slider('eco', 'eco', 0, 2, .05)}${slider('capas', 'capas a la vez', 1, 8, 1)}${slider('rotacion', 'rotación (s)', 10, 120, 5)}<div class="note" id="sNow"></div></div>`;
@@ -791,7 +792,8 @@ function frame() {
   const cv0 = vn(sunDrift * .045, 3.1, 7.7) * .65 + vn(sunDrift * .13, 9.2, 1.3) * .35, cover = Math.max(0, Math.min(1, (cv0 - .62 + .5 * S.nubes) / .25));
   const clear = 1 - cover * Math.min(1, S.nubes * 1.4) * .93;
   sun.intensity += ((sunOn ? 320 * S.brillo * clear : 0) - sun.intensity) * .05;
-  ambient.intensity += ((sunOn ? .35 * S.ambiente : .1) - ambient.intensity) * .05;
+  const lit = 1 - cfg.oscuridad; // how much of the rock shows where no light reaches
+  ambient.intensity += ((sunOn ? .35 * S.ambiente : .1) * lit - ambient.intensity) * .05;
   shaftMat.opacity += ((sunOn ? .07 * S.haz * clear : 0) - shaftMat.opacity) * .05;
   shaft.scale.x = shaft.scale.z = wide;
   sunDrift += dt * S.movimiento; // the mouth of the cenote lets the light wander
@@ -806,7 +808,7 @@ function frame() {
   const beam = new THREE.Vector3().subVectors(sun.position, sun.target.position), bl = beam.length();
   shaft.position.copy(sun.target.position).addScaledVector(beam, .55); shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), beam.normalize()); shaft.scale.y = bl / 46;
   scene.fog.density = sunOn ? .012 : .02;
-  for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 : .12) - m.emissiveIntensity) * .05;
+  for (const m of scanMats) m.emissiveIntensity += ((sunOn ? .55 * Math.min(1, S.ambiente) : .12) * lit * lit - m.emissiveIntensity) * .05;
   if (bridges) bridges.material.opacity = .3 + .2 * Math.sin(t * .45);
   for (const s of slots) if (s.views) s.views.net.children[0].material.opacity = (mode === 'net' ? .3 : .06) + .04 * Math.sin(t * .7 + s.seed);
   renderer.render(scene, camera);
