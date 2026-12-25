@@ -190,13 +190,24 @@ const SCALE = 6, CENTER = new THREE.Vector3(0, 0, 0), slots = [], SPACING = 10;
 let MANY = true, SIZES = {};
 let pick = {}; try { pick = JSON.parse(localStorage.getItem('cantos-del-cenote:seleccion') || '{}'); } catch (e) {}
 function rng(seed) { let a = seed >>> 0 || 1; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-function knot(seed) { // three sums of sines with whole-number frequencies: a closed curve that tangles with itself
-  const r = rng(seed * 7919 + 1), f = () => 1 + Math.floor(r() * 3), g = () => 2 + Math.floor(r() * 4), ph = () => r() * 6.283;
-  const P = [0, 1, 2].map(() => [f(), ph(), g(), ph(), .45 + r() * .4]);
-  return u => { const t = u * 6.283; return new THREE.Vector3(...P.map(([a, p, b, q, w]) => Math.sin(a * t + p) + w * Math.sin(b * t + q))); };
+const FIGURAS = ['nudo', 'espiral', 'meandro'];
+function knot(seed) { // the closed path the models hang on; the "forma" sliders bend it live
+  const F = cfg.forma, r = rng(seed * 7919 + 1), w = F.pliegue, H = F.altura;
+  const fig = FIGURAS[Math.round(F.figura)] || 'nudo';
+  if (fig === 'espiral') { // a coil wound around a ring: the path keeps passing over and under itself
+    const q = 2 + Math.round(w * 4) + Math.floor(r() * 2), rr = .3 + .15 * r();
+    return u => { const t = u * 6.283, c = 1 + rr * Math.cos(q * t); return new THREE.Vector3(c * Math.cos(t), rr * Math.sin(q * t) * H * 1.6, c * Math.sin(t)); };
+  }
+  if (fig === 'meandro') { // a ring that winds in and out and up and down, like a gallery doubling back
+    const k = 3 + Math.floor(r() * 4), k2 = 2 + Math.floor(r() * 3), p1 = r() * 6.283, p2 = r() * 6.283;
+    return u => { const t = u * 6.283, rad = 1 + .55 * w * Math.sin(k * t + p1); return new THREE.Vector3(rad * Math.cos(t), .5 * H * Math.sin(k2 * t + p2) + .25 * H * w * Math.sin(k * 2 * t), rad * Math.sin(t)); };
+  }
+  const f = () => 1 + Math.floor(r() * 3), g = () => 2 + Math.floor(r() * 4), ph = () => r() * 6.283;
+  const P = [0, 1, 2].map(() => [f(), ph(), g(), ph(), (.45 + r() * .4) * w]);
+  return u => { const t = u * 6.283, v = P.map(([a, p, b, q, ww]) => Math.sin(a * t + p) + ww * Math.sin(b * t + q)); return new THREE.Vector3(v[0], v[1] * H, v[2]); };
 }
 function placements(sizes, seed) { // spread along the knot so that neighbours just overlap, whatever their size
-  const n = sizes.length, gaps = sizes.map((z, j) => .5 * (z + sizes[(j + 1) % n]) * SCALE * .6), total = gaps.reduce((a, b) => a + b, 0);
+  const n = sizes.length, gaps = sizes.map((z, j) => .5 * (z + sizes[(j + 1) % n]) * SCALE * cfg.forma.espacio), total = gaps.reduce((a, b) => a + b, 0);
   const k = knot(seed), M = 3000, pts = [], acc = [0];
   for (let i = 0; i <= M; i++) { pts.push(k(i / M)); if (i) acc.push(acc[i - 1] + pts[i].distanceTo(pts[i - 1])); }
   const scale = total / acc[M], out = []; let want = 0;
@@ -208,11 +219,13 @@ function layout(names) { // fills slots once; arrange() moves them
     pos: new THREE.Vector3(), rot: new THREE.Euler(), group: new THREE.Group(), seed: 1.3 + i * .37, quizas: pick[name] === 'tal' }));
   arrange(false);
 }
-function arrange(move) {
+let arrT = 0, arrPend = false; // the sliders call this often: rearrange at most a few times a second
+function rearrange() { if (arrPend) return; arrPend = true; setTimeout(() => { arrPend = false; arrange(true, false); }, Math.max(0, 180 - (performance.now() - arrT))); }
+function arrange(move, view = true) { arrT = performance.now();
   const seed = cfg.semilla, r = rng(seed * 31 + 5), main = slots.filter(x => !x.quizas), maybe = slots.filter(x => x.quizas);
   const order = main.map(x => [r(), x]).sort((a, b) => a[0] - b[0]).map(e => e[1]), pl = placements(order.map(x => SIZES[x.name] || 3), seed);
   const set = (x, p) => { x.pos.copy(p); x.rot.set(r() * 6.283, r() * 6.283, r() * 6.283); };
-  order.forEach((x, j) => { const side = new THREE.Vector3(r() - .5, r() - .5, r() - .5).cross(pl[j].d).setLength(r() * 2.5); set(x, pl[j].p.clone().add(side)); x.order = j; });
+  order.forEach((x, j) => { const side = new THREE.Vector3(r() - .5, r() - .5, r() - .5).cross(pl[j].d).setLength(r() * 2.5 * cfg.forma.desorden * Math.max(1, cfg.forma.espacio)); set(x, pl[j].p.clone().add(side)); x.order = j; });
   maybe.forEach(x => { const j = Math.floor(r() * pl.length), out = new THREE.Vector3(r() - .5, r() - .5, r() - .5).cross(pl[j].d).setLength((SIZES[x.name] || 3) * SCALE * .5 + 14 + r() * 10); set(x, pl[j].p.clone().add(out)); x.order = -1; });
   CENTER.set(0, 0, 0); slots.forEach(x => CENTER.add(x.pos)); CENTER.divideScalar(Math.max(1, slots.length));
   if (move) { // shift the sound sources with their rock, then rethread
@@ -221,7 +234,7 @@ function arrange(move) {
       for (const k of ['water', 'chant', 'body']) (x[k] || []).forEach(v => v.applyMatrix4(T)); }
     emit.water = slots.flatMap(x => x.water || []); emit.chant = slots.flatMap(x => x.chant || []); emit.body = slots.flatMap(x => x.body || []);
     emit.tips = slots.filter(x => x.kind === 'techo').flatMap(x => x.chant || []); emit.column = slots.filter(x => x.kind === 'columna').flatMap(x => x.chant || []);
-    buildBridges(); startView();
+    buildBridges(); if (view) startView();
   }
 }
 function startView() { // stand on the path between the first two models, facing along it
@@ -382,7 +395,7 @@ async function loadURL(url, slot, label) {
 if (location.protocol === 'file:') msg('Abierto con doble clic, el navegador no deja leer los escaneos. Ábrelo desde un servidor: en esta carpeta, python3 -m http.server, y entra a http://localhost:8000');
 else Promise.all([fetch('modelos/lista.json').then(r => r.json()), fetch('modelos/seleccion.json').then(r => r.ok ? r.json() : {}).catch(() => ({})), fetch('modelos/tamanos.json').then(r => r.json()).catch(() => ({}))]).then(async ([all, file, sz]) => {
   SIZES = sz;
-  if (!Object.keys(pick).length) pick = file; // what was picked in this browser wins over the shared file
+  pick = Object.assign({}, file, pick); // what was picked in this browser wins over the shared file
   const qs = new URLSearchParams(location.search); if (qs.get('semilla')) { cfg.semilla = +qs.get('semilla'); save(); }
   const names = all.filter(n => pick[n] !== 'no'); // load them three at a time, then thread them together
   layout(names); startView(); let next = 0, done = 0;
@@ -705,7 +718,7 @@ const SOUNDS = [ // key, label, default on, default volume, drops per minute (if
   ['fondo', 'respiración de la cueva', false, 1],
   ['tocar', 'tocar la roca (clic)', true, 1],
 ];
-const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, suavidad: 1.5, semilla: 1, flota: 1, hilos: 1, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
+const defaults = () => { const c = { nav: 'orbitar', vaiven: 1, oscuridad: 0, suavidad: 1.5, semilla: 1, flota: 1, hilos: 1, forma: { figura: 0, espacio: 1.6, pliegue: 1, altura: 1, desorden: 1 }, luz: { brillo: 1, apertura: 34, suavidad: .6 }, sol: { brillo: 1, apertura: 13, haz: 1, ambiente: 1, movimiento: 1, recorrido: 1, nubes: .5, color: 0, circulo: true }, volumen: 1, eco: 1, capas: 3, rotacion: 30 }; for (const [k, , on, vol, n] of SOUNDS) c[k] = n === undefined ? { on, vol } : { on, vol, cantidad: n }; return c; };
 const STORE = 'cantos-del-cenote:sonido';
 let cfg = defaults(), fileCfg = {};
 const merge = (base, over) => { for (const k in over) if (k in base) base[k] = typeof base[k] === 'object' ? Object.assign(base[k], over[k]) : over[k]; return base; };
@@ -718,7 +731,7 @@ function slider(path, label, min, max, step) {
 function renderPanel() {
   let h = `<div class="hd">navegación (teclas 1 a 4)</div><div class="s">${NAV.map(([k, l], i) => `<button data-nav="${k}" class="${cfg.nav === k ? 'on' : ''}">${i + 1} · ${l}</button>`).join('')}</div>
     <div class="s">${slider('vaiven', 'vaivén', 0, 3, .05)}</div>
-    <div class="hd">forma</div><div class="s"><button id="sSeed">otra forma</button><button onclick="location.href='seleccion.html'">elegir modelos</button><span class="note" id="sSeedN"> semilla ${cfg.semilla}</span>${slider('flota', 'flotar', 0, 3, .05)}${slider('hilos', 'hilos de cristal', 0, 3, .05)}</div>
+    <div class="hd">forma</div><div class="s"><button id="sSeed">otra forma</button><button onclick="location.href='seleccion.html'">elegir modelos</button><span class="note" id="sSeedN"> semilla ${cfg.semilla}</span>${slider('forma.figura', 'figura: nudo, espiral, meandro', 0, 2, 1)}${slider('forma.espacio', 'espacio entre modelos', .3, 4, .05)}${slider('forma.pliegue', 'pliegue', 0, 2, .05)}${slider('forma.altura', 'altura', 0, 2, .05)}${slider('forma.desorden', 'desorden', 0, 3, .05)}${slider('flota', 'flotar', 0, 3, .05)}${slider('hilos', 'hilos de cristal', 0, 3, .05)}</div>
     <div class="hd">oscuridad</div><div class="s">${slider('oscuridad', 'donde no toca la luz', 0, 1, .05)}</div>
     <div class="hd">linterna</div><div class="s">${slider('luz.brillo', 'brillo', 0, 3, .05)}${slider('luz.apertura', 'apertura', 5, 85, 1)}${slider('luz.suavidad', 'borde', 0, 1, .05)}</div>
     <div class="hd">sol cenital</div><div class="s">${slider('sol.brillo', 'brillo', 0, 3, .05)}${slider('sol.apertura', 'apertura', 3, 45, 1)}${slider('sol.haz', 'haz visible', 0, 4, .05)}${slider('sol.ambiente', 'ambiente', 0, 3, .05)}${slider('sol.movimiento', 'velocidad', 0, 4, .05)}${slider('sol.recorrido', 'recorrido', 0, 3, .05)}${slider('sol.nubes', 'nubes', 0, 1, .05)}${slider('sol.color', 'cálido / frío', 0, 1, .05)}</div><div class="s"><label><input type="checkbox" data-p="sol.circulo" ${cfg.sol.circulo ? 'checked' : ''}>vuelta completa (también pasa por abajo)</label></div>
@@ -731,8 +744,8 @@ function renderPanel() {
   body.querySelectorAll('input').forEach(i => i.oninput = () => {
     const [a, b] = i.dataset.p.split('.'), v = i.type === 'checkbox' ? i.checked : Number(i.value);
     if (b) cfg[a][b] = v; else cfg[a] = v;
-    if (i.type === 'checkbox') i.closest('.s').classList.toggle('off', !v); else i.nextElementSibling.textContent = v;
-    save();
+    if (i.type === 'checkbox') i.closest('.s').classList.toggle('off', !v); else i.nextElementSibling.textContent = a === 'forma' && b === 'figura' ? FIGURAS[v] : v;
+    save(); if (a === 'forma' && slots.length) rearrange();
   });
   body.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => setNav(b.dataset.nav));
   document.getElementById('sCopy').onclick = async () => {
