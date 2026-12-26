@@ -21,16 +21,20 @@
   }
   button.on { border-color: #d8d0bf; color: #fff4dc; }
   .hint { opacity: .6; margin-top: 6px; }
-  /* the entrance: black, the title, the question. On click the letters sink into the dark */
+  /* the entrance: black, the title in stone, the question. On click the stone turns into its mesh and the mesh into vapor */
+  @font-face { font-family: Texturina; src: url(entrada/texturina.woff2) format("woff2"); }
   #start {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
-    color: #d8d0bf; font: italic 26px Georgia, serif; background: #000; cursor: pointer; text-align: center;
-    transition: background-color 3s ease 1.2s;
+    color: #cfc8b8; background: #000; cursor: pointer; text-align: center; overflow: hidden;
+    transition: background-color 5s ease 3.5s;
   }
-  #start .q { font-size: 15px; opacity: .65; margin-top: 16px; letter-spacing: .02em; }
-  #start .l { display: inline-block; white-space: pre; transition: transform 2.4s cubic-bezier(.5,0,.9,.6), filter 2.4s, opacity 2.4s; }
+  #start .t { position: relative; flex: none; width: min(98vw, 78vh); aspect-ratio: 1; margin: -6% 0; font-weight: normal; }
+  #start .t img { position: absolute; inset: 0; width: 100%; height: 100%; } #start .t .malla { visibility: hidden; }
+  #start .q { margin: 0; font: clamp(21px, 2.3vw, 29px)/1.3 Texturina, Georgia, serif; } #start .w { display: inline-block; white-space: nowrap; }
+  #start canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #start .t, #start .q { opacity: 0; transition: opacity 1.4s; } /* the canvas draws them; without WebGL 2 they show themselves */
+  #start.simple .t, #start.simple .q { opacity: 1; } #start.simple.hunde .t, #start.simple.hunde .q { opacity: 0; } #start.simple.hunde .q { transition-delay: 1.4s; }
   #start.hunde { background: rgba(0,0,0,0); pointer-events: none; }
-  #start.hunde .l { transform: translateY(70px) scale(.9); filter: blur(7px); opacity: 0; }
   #start .carga { position: absolute; bottom: 28px; font: 11px Georgia, serif; opacity: .35; font-style: normal; }
   /* visitors see only the cenote; the controls come back with the secret word */
   body.visitante #ui, body.visitante #snd, body.visitante #msg { display: none; }
@@ -70,7 +74,7 @@
   <div class="row"><span>lectura</span><button data-m="sola" class="on">cambia sola</button><button data-m="full">malla</button><button data-m="frag">fragmentos</button><button data-m="points">puntos</button><button data-m="net">red</button></div>
   <div class="hint">Teclas 1 a 4 para cambiar la navegación: orbitar, flotar, apuntar, deriva. Un clic corto toca la roca, y la linterna sigue al ratón. La navegación, la linterna y el sonido se ajustan en el panel «ajustes», arriba a la derecha. (También W A S D, Q y E.) Arrastra aquí dos escaneos tuyos (PLY, OBJ, STL o GLB).</div>
 </div>
-<div id="start"><div class="t">Cantos del cenote</div><div class="q">¿Quién habla por el cenote?</div><div class="carga"></div></div>
+<div id="start"><h1 class="t"><img src="entrada/titulo-piedra.webp" alt="Cantos del cenote"><img class="malla" src="entrada/titulo-malla.webp" alt=""></h1><p class="q">¿Quién habla por el cenote?</p><div class="carga"></div></div>
 <div id="susurro" role="status"></div>
 <div id="pieza" aria-live="polite" inert><div class="n"></div><div class="d"></div><div class="h"></div><button id="pStl">llevarme la piedra (STL)</button><button id="pFicha">su ficha</button></div>
 <div id="drop">suelta los escaneos</div>
@@ -84,6 +88,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { memoriaLocal, TOTAL, falta, marcar, contar } from './piezas/memoria.js';
+import { entrada, DURA as SALIDA } from './entrada/entrada.js';
 import { ficha, solido, stl, numero } from './piezas/piedra.js';
 
 const msg = t => { document.getElementById('msg').textContent = t; const c = document.querySelector('#start .carga'); if (c) c.textContent = /cargando/.test(t) ? t : ''; };
@@ -992,9 +997,11 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 const start = document.getElementById('start');
-for (const el of start.querySelectorAll('.t, .q')) el.innerHTML = [...el.textContent].map(ch => `<span class="l">${ch}</span>`).join('');
-start.querySelectorAll('.l').forEach(l => l.style.transitionDelay = (Math.random() * 1.3).toFixed(2) + 's'); // each letter sinks in its own time
-start.addEventListener('click', () => { audio(); start.classList.add('hunde'); setTimeout(() => start.style.display = 'none', 5000); setTimeout(() => susurrar(piezas.fuera >= TOTAL ? 'No queda nada.' : 'Acércate a la roca. Mantenla presionada y frótala.', 9000), 4500); }, { once: true });
+start.querySelector('.q').innerHTML = start.querySelector('.q').textContent.split(' ').map(w => `<span class="w">${w}</span>`).join(' ');
+const lienzo = document.createElement('canvas'); lienzo.setAttribute('aria-hidden', 'true'); start.append(lienzo);
+const letras = new URLSearchParams(location.search).has('sinportada') ? null : entrada(lienzo);
+if (letras) document.fonts.load('20px Texturina').catch(() => {}).then(() => letras.show(start)).catch(() => start.classList.add('simple')); else start.classList.add('simple');
+start.addEventListener('click', () => { audio(); start.classList.add('hunde'); letras?.leave(); setTimeout(() => start.style.display = 'none', SALIDA * 1000); setTimeout(() => susurrar(piezas.fuera >= TOTAL ? 'No queda nada.' : 'Acércate a la roca. Mantenla presionada y frótala.', 9000), SALIDA * 1000 - 1500); }, { once: true });
 
 /* the controls are hidden from visitors. Typing the secret word anywhere shows or hides them again (remembered in this browser).
    The code is public, so only a hash of the word is kept here. To change it: echo -n "palabra" | sha256sum, and paste the result. */
